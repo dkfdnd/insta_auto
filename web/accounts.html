@@ -15,7 +15,7 @@
       <p class="sub">계정 목록은 Git으로 공유하고, 로그인·수집 데이터는 이 PC에서 관리합니다.</p>
     </div>
     <div class="top-right">
-      <a class="btn ghost" href="/">터진 게시물</a><a class="btn ghost" href="settings.html">설정</a>
+      <a class="btn ghost" href="/">터진 게시물</a><a class="btn ghost" href="completed.html">완성기록</a><a class="btn ghost" href="settings.html">설정</a>
       <div class="notification-anchor"><button class="icon-button notification-bell" id="notification-toggle" aria-label="알림함" aria-expanded="false" aria-controls="notification-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M9 21h6"/></svg><span class="notification-badge" id="notification-count" hidden>0</span></button>
       <section class="notification-panel" id="notification-panel" aria-label="알림함" hidden><div class="notification-head"><h2>알림</h2><button class="btn ghost" id="notification-clear">읽은 알림 삭제</button><button class="icon-button" id="notification-close" aria-label="알림함 닫기">×</button></div><div id="notification-list" aria-live="polite">알림을 불러오는 중…</div><p id="notification-status" class="hint" role="status"></p></section></div>
       <button class="btn ghost" id="accounts-theme" title="테마 전환">🌙</button>
@@ -25,27 +25,6 @@
 
 <main class="wrap accounts-page">
   <p class="hint">추가·삭제는 <code>influencer_list.txt</code>에 저장됩니다. 커밋·push로 공유하고, 다른 PC에서 pull한 뒤 목록을 새로고침하면 반영됩니다. 메모는 이 PC에만 저장됩니다.</p>
-  <section class="collection-health" id="collection-health">
-    <div><span>자동 수집</span><b id="schedule-state">확인 중…</b></div>
-    <div><span>마지막 전체 수집</span><b id="last-collection">확인 중…</b></div>
-    <div><span>게시물 지표 갱신</span><b id="last-post-update">확인 중…</b></div>
-    <div><span>터진 릴스 조회수 추적</span><b id="hot-tracking">확인 중…</b></div>
-    <div><span>마지막 수집 성공</span><b id="last-collection-success">확인 중…</b></div>
-    <div><span>다음 자동 수집</span><b id="next-collection">확인 중…</b></div>
-  </section>
-  <details class="section settings-panel" id="collection-help"><summary>수집 문제 해결 방법</summary>
-    <p class="hint">아래 명령은 Hotpost 서버가 실행되는 PC의 insta_auto 폴더에서, 프로젝트 가상환경을 활성화한 터미널로 실행합니다. 화면 새로고침과 실제 Instagram 수집은 다른 작업입니다.</p>
-    <section id="help-collect" class="help-step"><h3>데이터가 오래됐거나 예약 수집이 누락됐을 때</h3><p>먼저 현재 수집이 실행 중인지 확인하세요. 실행 중이 아니라면 수동으로 수집하고, 완료 후 메인을 새로고침하세요. 예약 상태는 별도로 확인할 수 있습니다.</p>
-      <div class="command-row"><code>python -m hotpost run --no-browser</code><button class="btn ghost" data-copy-command>수집 명령 복사</button></div>
-      <div class="command-row"><code>python -m hotpost schedule status</code><button class="btn ghost" data-copy-command>일정 확인 명령 복사</button></div></section>
-    <section id="help-login" class="help-step"><h3>Instagram 로그인·인증이 필요할 때</h3><p>아래 명령으로 수집용 전용 Chrome을 열어 로그인·인증을 직접 완료하세요. 터진게시물 페이지를 보는 브라우저의 로그인 상태와는 별개입니다. 인증 완료 후 수집을 다시 실행하세요.</p>
-      <div class="command-row"><code>python -m hotpost login --browser dedicated</code><button class="btn ghost" data-copy-command>로그인 명령 복사</button></div></section>
-    <section id="help-rate-limit" class="help-step"><h3>요청 제한·429가 표시될 때</h3><p>즉시 재시도하지 말고 서비스에서 제한이 해제될 때까지 기다리세요. 검색은 제한 감지 후 해당 공급자를 30분간 쉬게 하지만, 서비스의 실제 제한은 더 오래 지속될 수 있습니다. CAPTCHA가 나오면 열린 전용 Chrome에서 직접 해결하세요.</p></section>
-    <section id="help-account" class="help-step"><h3>계정 페이지를 사용할 수 없을 때</h3><p>아래 계정 카드의 Instagram 프로필을 열어 아이디 변경·삭제·비공개 여부를 확인하세요. 변경된 아이디는 올바른 계정으로 등록하고, 수집하지 않을 계정은 관리 목록에서 삭제하세요. 과거 수집 이력은 보존됩니다.</p><a class="btn ghost" href="#account-list">계정 목록으로 이동</a></section>
-    <section id="help-server" class="help-step"><h3>서버 연결·상태 조회가 실패할 때</h3><p>서버 PC와 Hotpost 실행 상태를 확인하세요. 서버가 종료된 경우에만 아래 명령으로 시작하고, 이미 실행 중이라면 중복으로 시작하지 말고 서버 로그를 확인하세요.</p>
-      <div class="command-row"><code>python -m hotpost serve --no-browser</code><button class="btn ghost" data-copy-command>서버 실행 명령 복사</button></div></section>
-    <p id="help-copy-status" class="hint" role="status"></p>
-  </details>
   <section class="section account-add-panel">
     <div class="section-head">
       <div>
@@ -61,7 +40,7 @@
     <div class="account-message" id="account-message" hidden></div>
   </section>
 
-  <section class="section">
+  <section class="section" id="collection-health">
     <div class="section-head account-list-head">
       <div>
         <h2>관리 중인 계정 <span class="account-count" id="account-count">0</span></h2>
@@ -84,6 +63,6 @@
 </main>
 
 <script src="data.js"></script>
-<script src="accounts.js?v=6"></script>
+<script src="accounts.js?v=20261103-account-status"></script>
 </body>
 </html>

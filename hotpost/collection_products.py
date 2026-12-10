@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing, contextmanager
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +22,11 @@ from .coupang_partners import product_identity, verify_product_match
 from .monetization_store import MonetizationStore, canonical_account
 
 ACTIVE = ('comment_reserved', 'comment_confirmed', 'dm_received', 'product_verified', 'link_reserved')
+# A morning public-only check (profile link → public landing) that found the exact product.
+# Kept apart from the comment/DM queue states: it never advances the queue, creates no
+# effects and is not a comment/DM proof. Upload reuses it to start own one-link issuance.
+PUBLIC_STATUS = 'public_landing_verified'
+FOUND_STATES = ('product_verified', 'link_reserved', 'completed')
 NEXT = dict(comment_reserved='comment_confirmed', comment_confirmed='dm_received',
             dm_received='product_verified', product_verified='link_reserved', link_reserved='completed')
 
@@ -73,6 +79,69 @@ def read_result(root, code):
     return result
 
 
+def _readonly(root):
+    path = Path(root) / 'monetization/state.sqlite3'
+    if not path.is_file():
+        return None
+    return closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True))
+
+
+def _has_table(db, name):
+    return bool(db.execute('SELECT 1 FROM sqlite_master WHERE name=?', (name,)).fetchone())
+
+
+def _with_integrity(record):
+    """Re-hash the public evidence so a reader knows whether the file still matches."""
+    path = Path(record['evidence']['path'])
+    intact = path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == record['evidence']['sha256']
+    return {**record, 'evidence_intact': intact}
+
+
+def public_record(root, code):
+    """Read-only morning public-landing record for one post, or None."""
+    connection = _readonly(root)
+    if connection is None:
+        return None
+    with connection as db:
+        if not _has_table(db, 'collection_product_public'):
+            return None
+        row = db.execute('SELECT record FROM collection_product_public WHERE shortcode=?', (_code(code),)).fetchone()
+    return _with_integrity(json.loads(row[0])) if row else None
+
+
+def product_check_states(root):
+    """Read-only shortcode -> product check state; a public record counts when the queue found nothing."""
+    connection = _readonly(root)
+    if connection is None:
+        return {}
+    states = {}
+    with connection as db:
+        if _has_table(db, 'collection_product_queue'):
+            states.update((code, json.loads(state)['status'])
+                          for code, state in db.execute('SELECT shortcode, state FROM collection_product_queue'))
+        if _has_table(db, 'collection_product_public'):
+            for (code,) in db.execute('SELECT shortcode FROM collection_product_public'):
+                if states.get(code) not in FOUND_STATES:
+                    states[code] = PUBLIC_STATUS
+    return states
+
+
+def _instant(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is not None:
+            return parsed.timestamp()
+    raise ValueError('공개 근거의 실제 관측 시각(observed_at 또는 at, 시간대 포함)이 필요합니다.')
+
+
+def _profile_link_from_caption(caption):
+    from .daily_ranking import post_body
+    numbers = set(re.findall(r'프로필\s*(?:링크|에서)[^\d\n]{0,12}(\d{1,5})', post_body(caption or '')))
+    return next(iter(numbers)) if len(numbers) == 1 else None
+
+
 class CollectionProducts:
     def __init__(self, root):
         self.root = Path(root)
@@ -82,7 +151,94 @@ class CollectionProducts:
                 CREATE TABLE IF NOT EXISTS collection_product_seen (shortcode TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS collection_product_queue (
                     shortcode TEXT PRIMARY KEY, state TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS collection_product_public (
+                    shortcode TEXT PRIMARY KEY, record TEXT NOT NULL);
             ''')
+
+    def record_public_landing(self, code, evidence, *, profile_link=None):
+        """Store an exact public-landing product as public_landing_verified.
+
+        Only reads the queue: no comment/DM proof is created, the queue status, steps,
+        token and effects stay untouched, and an existing different record is never overwritten.
+        """
+        code = _code(code)
+        path = Path(evidence).resolve()
+        if not path.is_relative_to(self.root.resolve()):
+            raise ValueError('근거는 이 저장소의 Git 제외 data 폴더에 보관하세요.')
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        rows = data if isinstance(data, list) else data.get('rows', [data]) if isinstance(data, dict) else []
+        matches = [r for r in rows if isinstance(r, dict) and r.get('shortcode') == code and r.get('url')]
+        if len(matches) != 1:
+            raise ValueError('공개 근거 파일에서 이 게시물의 상품 랜딩을 하나로 찾지 못했습니다.')
+        entry = matches[0]
+        identity = product_identity(entry['url'])
+        if set(identity) != {'product_id', 'item_id', 'vendor_item_id'}:
+            raise ValueError('상품ID·아이템ID·벤더아이템ID가 모두 보이는 실제 상품 랜딩이 필요합니다.')
+        title = str(entry.get('title') or entry.get('product_name') or '').strip()
+        if not title:
+            raise ValueError('랜딩에서 확인한 상품 제목이 필요합니다.')
+        observed = _instant(entry.get('observed_at', entry.get('at')))
+        state = self.get(code)
+        if entry.get('username') not in (None, state['author']):
+            raise ValueError('공개 근거의 원작성자가 대기열 게시물과 다릅니다.')
+        if observed < state['snapshot']:
+            raise ValueError('이번 수집 이전의 공개 근거입니다.')
+        caption_number = _profile_link_from_caption(state.get('caption'))
+        if profile_link is not None:
+            profile_link = str(profile_link).strip()
+            if not re.fullmatch(r'\d{1,5}', profile_link):
+                raise ValueError('원작 프로필 링크 번호는 숫자여야 합니다.')
+            if caption_number and caption_number != profile_link:
+                raise ValueError('본문의 프로필 링크 번호와 다릅니다.')
+        number = profile_link or caption_number
+        record = dict(
+            status=PUBLIC_STATUS, shortcode=code, author=state['author'], source='public_landing',
+            evidence=dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest()),
+            observed_at=observed, observed_at_raw=entry.get('observed_at', entry.get('at')),
+            profile_link_number=number,
+            profile_link_source=None if number is None else 'caption' if number == caption_number else 'public_profile',
+            **identity,
+            product_url=(f"https://www.coupang.com/vp/products/{identity['product_id']}"
+                         f"?itemId={identity['item_id']}&vendorItemId={identity['vendor_item_id']}"),
+            title=title, option_confirmed=False, option_check='upload: compare with the original video',
+            own_creator_link_verified=False, comment_dm_evidence=False,
+            queue_status_at_record=state['status'], recorded_at=time.time())
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute('SELECT record FROM collection_product_public WHERE shortcode=?', (code,)).fetchone()
+            if old:
+                prior = json.loads(old[0])
+                if (any(prior.get(k) != record[k] for k in ('product_id', 'item_id', 'vendor_item_id'))
+                        or prior['evidence']['sha256'] != record['evidence']['sha256']):
+                    raise ValueError('이미 다른 공개 확인 기록이 있습니다. 덮어쓰지 않습니다.')
+                return _with_integrity(prior)
+            db.execute('INSERT INTO collection_product_public VALUES(?,?)', (code, json.dumps(record, ensure_ascii=False)))
+        return _with_integrity(record)
+
+    def show(self, code):
+        """One post's queue state and public record for the upload stage (read-only)."""
+        code = _code(code)
+        with self.store.connect() as db:
+            row = db.execute('SELECT state FROM collection_product_queue WHERE shortcode=?', (code,)).fetchone()
+        queue = json.loads(row[0]) if row else None
+        public = public_record(self.root, code)
+        if queue and queue['status'] in FOUND_STATES:
+            start = 'reuse_completed_link' if queue['status'] == 'completed' else 'continue_queue_attempt'
+        elif public and public['evidence_intact']:
+            start = 'confirm_option_then_issue_own_one_link'
+        else:
+            start = 'find_product'
+        return dict(shortcode=code, upload_start=start, public_landing=public,
+                    queue=None if queue is None else dict(
+                        status=queue['status'], message=queue.get('message', ''),
+                        steps=list(queue.get('steps', {})), author=queue.get('author')),
+                    completed=read_result(self.root, code) if queue and queue['status'] == 'completed' else None)
+
+    def public_items(self):
+        with self.store.connect() as db:
+            return [_with_integrity(json.loads(r[0]))
+                    for r in db.execute('SELECT record FROM collection_product_public ORDER BY rowid')]
 
     def config(self):
         with self.store.connect() as db:
@@ -355,6 +511,12 @@ def main(argv=None):
     action = sub.add_parser('reserve-action')
     for key in ('code','token','action'):
         action.add_argument('--'+key,required=True)
+    show = sub.add_parser('show', help='Read one post: queue state, public_landing_verified record, upload start point')
+    show.add_argument('code')
+    public = sub.add_parser('record-public', help='Store an exact public-landing product (no comment/DM, queue untouched)')
+    public.add_argument('--code',required=True); public.add_argument('--evidence',type=Path,required=True)
+    public.add_argument('--profile-link',help='Original profile link number when the caption does not state it')
+    sub.add_parser('list-public')
     args = parser.parse_args(argv)
     from .config import load_settings
     settings = load_settings(); service = CollectionProducts(settings.data_dir)
@@ -370,6 +532,12 @@ def main(argv=None):
         result = service.advance(args.code,args.token,args.stage,args.evidence)
     elif args.command == 'reserve-action':
         result = service.reserve_action(args.code,args.token,args.action)
+    elif args.command == 'show':
+        result = service.show(args.code)
+    elif args.command == 'record-public':
+        result = service.record_public_landing(args.code,args.evidence,profile_link=args.profile_link)
+    elif args.command == 'list-public':
+        result = service.public_items()
     else:
         result = service.fail(args.code,args.token,args.reason)
     print(json.dumps(result,ensure_ascii=False,indent=2))

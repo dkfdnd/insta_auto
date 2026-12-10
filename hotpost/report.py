@@ -187,7 +187,8 @@ def write_report(settings: Settings, report: dict) -> None:
     report_tmp.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     report_tmp.replace(settings.report_path)
     js = "window.HOTPOST_REPORT = " + json.dumps(report, ensure_ascii=False) + ";\n"
-    data_path = settings.web_dir / "data.js"
+    # 작업실은 공용 web/data.js 를 덮어쓰지 않는다. 게시용 서버는 /data.js 를 report.json 에서 만든다.
+    data_path = (settings.data_dir if getattr(settings, "workroom_label", "") else settings.web_dir) / "data.js"
     data_tmp = data_path.with_suffix(".js.tmp")
     data_tmp.write_text(js, encoding="utf-8")
     data_tmp.replace(data_path)

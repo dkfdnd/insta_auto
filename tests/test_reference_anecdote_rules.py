@@ -6,6 +6,7 @@ import pytest
 
 from hotpost.studio_top_pick import choose, integrity_risk, unsupported_claims
 from hotpost.writing import pipeline
+from hotpost.writing.checks import review
 from hotpost.writing.contract import snapshot
 from hotpost.writing.script_integrity import inspect
 
@@ -35,6 +36,15 @@ def test_historical_blanket_experience_flag_does_not_lower_adapted_script():
 def test_allowed_story_does_not_waive_number_preservation():
     result=inspect(REFERENCE+' 삼 초면 구워요.', ADAPTED+' 삼십 초면 구워요.')
     assert any(i['code']=='quantity_changed' for i in result['issues'])
+
+
+def test_benchmark_allows_new_narrator_experience_but_preserves_product_facts():
+    reference = '이 조명은 삼 초 동안 눌러서 켜요.'
+    script = '제가 직접 사서 써봤는데 친구한테도 추천했어요. 삼십 초 동안 누르면 켜져요.'
+    benchmark = review(script, reference, evidence_mode='benchmark')
+    self_shot = review(script, reference, evidence_mode='self_shot')
+    assert {issue['code'] for issue in benchmark['integrity_review']['issues']} == {'quantity_changed'}
+    assert 'unsupported_experience' in {issue['code'] for issue in self_shot['integrity_review']['issues']}
 
 
 @pytest.mark.parametrize('offline',[False,True])

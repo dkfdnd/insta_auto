@@ -42,6 +42,8 @@
     if(production.state==='blocked')return {...base,phase:'attention',label:'제작 진행 보류',detail:'현재 작업과 자료를 보관하고 있어요 · 재개 조건 확인 필요'};
     if(production.state==='paused')return {...base,phase:'paused',label:'제작 일시정지',detail:'중단한 작업과 자료를 보관하고 있어요'};
     if(production.state==='in_progress')return {...base,phase:'waiting',label:'제작 작업 진행 중',detail:'등록된 작업 상태 · 실제 실행 여부는 별도 확인이 필요해요'};
+    if(production.state==='discarded')return {...base,phase:'paused',label:'제작 폐기',detail:'사용자 결정으로 폐기 · 자료는 보관하고 다시 만들지 않아요'};
+    if(production.state==='not_selected')return {...base,label:'선택하지 않은 영상',detail:'사용자가 고르지 않아 만들지 않아요 · 다시 고르면 제작할 수 있어요'};
     if(production.state==='not_started')return base;
     return {...base,phase:'waiting',label:'제작 이력 확인 필요',detail:'기존 작업과 완성본의 확인이 필요해요'};
   }

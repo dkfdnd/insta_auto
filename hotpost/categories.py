@@ -1,6 +1,19 @@
 """Stable broad content categories; never expose arbitrary caption nouns as topics."""
 import re
 
+
+def is_clothing(categories):
+    """Use the observed product category, not clothing words in a caption.
+
+    Shoes count as clothing (user decision 2026-11-11).
+    """
+    if isinstance(categories, str):
+        categories = [categories]
+    return any(re.search(r'(?:^|[>/·])\s*(?:의류|남성의류|여성의류|아동의류|유아의류|아기옷|신발|clothing|apparel|shoes|footwear)\s*(?:$|[>/·])',
+                         label, re.I)
+               for label in categories or [] if isinstance(label, str))
+
+
 CATEGORIES = {
     '캠핑·여행': ('캠핑', '차박', '텐트', '여행', '캐리어', 'camping', '아웃도어'),
     '육아·반려동물': ('육아', '아기', '유아', '아이방', '반려', '강아지', '고양이', '육묘'),

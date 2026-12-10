@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 from .config import load_settings
-from .mobile_device import AdbDevice, AndroidUI, DeviceConfig, DeviceRegistry, MobileError, device_name, phone_lock, run
+from .mobile_device import (DEFAULT_TUNNEL_PORT, REMOTE_USB, AdbDevice, AndroidUI, DeviceConfig, DeviceRegistry,
+                            MobileError, device_name, phone_lock, run)
 from .mobile_reels import ReelsController, ReelJobs
 from .post_preparation import PostPreparation
 
@@ -62,12 +63,16 @@ def diagnostics(config_path):
     if os.name=='nt':
         result['wireguard_pc'] = pc_wireguard()
     config = DeviceConfig.load(config_path)
+    result['transport'] = config.transport
     try:
         config.validate()
-        result['configured_endpoint'] = config.endpoint
+        result['configured_endpoint'] = config.label
         result['status'] = 'configured_not_connected'
     except MobileError:
         result['status'] = 'needs_phone_details'
+        if config.remote_usb:
+            result['required'] += ['B PC 에 USB 로 꽂은 폰의 일련번호(configure --remote-usb --serial)']
+            return result
         result['required'] += ['휴대폰 WireGuard IP','무선 디버깅 ADB 연결 포트',
                                '최초 연결이면 페어링 포트 및 폰에서 페어링 승인']
     return result
@@ -86,8 +91,11 @@ def main():
     commands.add_parser('devices')
     configure = commands.add_parser('configure')
     configure.add_argument('--phone-ip',help='생략하면 저장된 폰을 유지하고 포트만 바꾼다')
-    configure.add_argument('--adb-port',type=int,required=True)
+    configure.add_argument('--adb-port',type=int,help='무선(WireGuard) 방식에서는 꼭 적는다')
     configure.add_argument('--vpn-network',help='생략하면 이 PC의 WireGuard 대역에서 찾는다')
+    configure.add_argument('--remote-usb',action='store_true',help='폰이 B PC 에 USB 로 꽂혀 있고 SSH 터널로 조작한다')
+    configure.add_argument('--serial',help='--remote-usb: B PC 의 adb devices 에 보이는 폰 일련번호')
+    configure.add_argument('--adb-server-port',type=int,help='--remote-usb: 이 PC 쪽 터널 포트(기본 5038)')
     pair = commands.add_parser('pair')
     pair.add_argument('--pairing-port',type=int,required=True)
     commands.add_parser('connect')
@@ -102,8 +110,6 @@ def main():
     binding.add_argument('job');binding.add_argument('--receipt',type=Path,required=True)
     select = commands.add_parser('select-edits-video')
     select.add_argument('job'); select.add_argument('--screen-sha', required=True)
-    cover_select = commands.add_parser('select-cover')
-    cover_select.add_argument('job'); cover_select.add_argument('--screen-sha',required=True)
     audio = commands.add_parser('select-edits-audio')
     audio.add_argument('job'); audio.add_argument('--catalog-sha', required=True); audio.add_argument('--track-id', required=True)
     volume = commands.add_parser('record-edits-volume')
@@ -121,6 +127,24 @@ def main():
     result = commands.add_parser('confirm-result')
     result.add_argument('job');result.add_argument('--post-url',required=True);result.add_argument('--screen-sha',required=True)
     args = parser.parse_args()
+    if args.command=='configure':
+        if args.remote_usb:
+            if args.phone_ip or args.adb_port is not None or args.vpn_network:
+                configure.error('원격 USB 방식(--remote-usb)에는 --phone-ip·--adb-port·--vpn-network 를 쓰지 않아요.')
+            if not args.serial:
+                configure.error('--remote-usb 에는 --serial(폰 일련번호)이 필요해요.')
+        else:
+            if args.serial or args.adb_server_port is not None:
+                configure.error('--serial·--adb-server-port 는 --remote-usb 와 함께만 써요.')
+            if args.adb_port is None:
+                # Same message argparse gave when --adb-port was a required option.
+                configure.error('the following arguments are required: --adb-port')
+    if args.command=='prepare':
+        from .installation_settings import require_littly_login
+        try:
+            require_littly_login(settings.data_dir,args.account)
+        except ValueError as error:
+            raise MobileError(str(error)) from error
     jobs = ReelJobs(root) if hasattr(args,'job') or args.command=='prepare' else None
     bound_device = jobs.get(args.job)['package'].get('device_id','primary') if hasattr(args,'job') else None
     selected_device = args.device or bound_device or 'primary'
@@ -139,6 +163,13 @@ def main():
         answer = {'devices':registry.devices(),'live_connection_checked':False}
     elif args.command=='doctor':
         answer = {'device_id':selected_device,**diagnostics(config_path)}
+    elif args.command=='configure' and args.remote_usb:
+        config = DeviceConfig(transport=REMOTE_USB,android_serial=args.serial,
+                              adb_server_port=args.adb_server_port or DEFAULT_TUNNEL_PORT).validate()
+        with phone_lock(lock_folder):
+            save_config(config)
+        answer = {'saved':True,'device_id':selected_device,'config_file':str(config_path),'transport':REMOTE_USB,
+                  'endpoint':config.label,'android_serial':config.android_serial,'connected':False}
     elif args.command=='configure':
         adapters = [] if args.vpn_network or not args.phone_ip else pc_wireguard()
         config = reconfigure(DeviceConfig.load(config_path),args.phone_ip,args.adb_port,args.vpn_network,adapters)
@@ -175,7 +206,7 @@ def main():
                     adb.connect()
                     if not config.android_serial:
                         raise MobileError('connect로 휴대폰 식별자를 먼저 저장하세요.')
-                    ui = AndroidUI(config.endpoint)
+                    ui = AndroidUI(config)
                     jobs = jobs or ReelJobs(root)
                     controller = ReelsController(jobs,adb,ui,device_id=selected_device)
                     if args.command=='app':
@@ -192,8 +223,6 @@ def main():
                         answer = controller.fill_caption(args.job)
                     elif args.command=='select-edits-video':
                         answer = controller.select_edits_video(args.job,args.screen_sha)
-                    elif args.command=='select-cover':
-                        answer = controller.select_cover(args.job,args.screen_sha)
                     elif args.command=='select-edits-audio':
                         answer = controller.select_edits_audio(args.job,args.track_id,args.catalog_sha)
                     elif args.command=='record-edits-volume':

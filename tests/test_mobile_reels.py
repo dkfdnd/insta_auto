@@ -119,12 +119,26 @@ def test_cli_uses_registered_accounts_instead_of_fixed_personal_choices(tmp_path
     from hotpost import mobile_reels_cli as cli
     from hotpost.installation_settings import save
     save(tmp_path,{'revision':0,'values':{'publication_accounts':['my.brand'],'discovery_account':'reader',
-         'storefront_url':'https://influencers.coupang.com/s/test','collection':'Test'}})
+         'storefront_url':'https://influencers.coupang.com/s/test','collection':'Test',
+         'littly_logins':{'my.brand':{'provider':'google','account_hint':'saved@example.test'}}}})
     DeviceConfig('10.9.0.2',40001,android_serial='fixture').save(tmp_path/'.mobile-device.json')
     monkeypatch.setattr(cli,'load_settings',lambda:SimpleNamespace(data_dir=tmp_path))
     monkeypatch.setattr(sys,'argv',['mobile_reels_cli','prepare','video','--account',account])
     # A registered account reaches the next real prerequisite; an unregistered one stops at identity validation.
     with pytest.raises(MobileError,match=message):cli.main()
+
+
+def test_cli_prepare_requires_saved_login_hint_before_device_or_job_creation(tmp_path,monkeypatch):
+    import sys
+    from hotpost import mobile_reels_cli as cli
+    from hotpost.installation_settings import save
+    save(tmp_path,{'revision':0,'values':{'publication_accounts':['new.brand'],'discovery_account':'reader',
+         'storefront_url':'https://influencers.coupang.com/s/test','collection':'Test'}})
+    monkeypatch.setattr(cli,'load_settings',lambda:SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(sys,'argv',['mobile_reels_cli','prepare','video','--account','new.brand'])
+    with pytest.raises(MobileError,match='new.brand.*리틀리 로그인 방식'):
+        cli.main()
+    assert not (tmp_path/'mobile-reels').exists()
 
 
 @pytest.mark.parametrize('ip,port,network', [('8.8.8.8',5555,'0.0.0.0/0'),('127.0.0.1',5555,'127.0.0.0/8'),
@@ -139,7 +153,9 @@ def test_profile_screen_and_unicode_input_and_exact_share_are_checked(prepared):
     adb=FakeAdb()
     c=ReelsController(jobs,adb,ui)
     c.transfer(job['id'])
-    assert adb.pushed==['final.mp4','cover.png']
+    # The cover is the video's first frame; it is never sent to the phone as its own file.
+    assert adb.pushed==['final.mp4']
+    assert set(jobs.get(job['id'])['remote'])=={'video'} and not hasattr(c,'select_cover')
     ui.profile()
     c.open(job['id'],via='instagram')
     assert adb.opened[0][1]==INSTAGRAM
@@ -361,8 +377,12 @@ def test_default_open_starts_edits_after_verifying_instagram_account(prepared):
     assert jobs.get(job['id'])['via']=='edits'
 
 
-def test_edits_album_music_volume_and_recipe_are_bound(prepared):
-    from hotpost.mobile_reels import EDITS, edits_audio_catalog_sha
+@pytest.mark.parametrize('track_id', [
+    'audio_browser_preview_track_0_123_TRACK_123',
+    'audio_browser_track_0_123',
+])
+def test_edits_album_music_volume_and_recipe_are_bound(prepared, track_id):
+    from hotpost.mobile_reels import EDITS, edits_audio_apply_sha, edits_audio_catalog_sha
     _,jobs,job=prepared;ui=FakeUI('');c=ReelsController(jobs,FakeAdb(),ui)
     c.transfer(job['id']);jobs.update(job['id'],'composer',via='edits',requested_music_volume_percent=70)
     ui.package=EDITS
@@ -372,15 +392,25 @@ def test_edits_album_music_volume_and_recipe_are_bound(prepared):
     c.select_edits_video(job['id'],'screen-hash')
     album['text']='another album'
     with pytest.raises(MobileError):c.select_edits_video(job['id'],'screen-hash')
-    track=node('','',2);track.update(resource_id='audio_browser_preview_track_0_123_TRACK_123',description='Artist님의 Soft Bounce 트랙 선택')
+    track=node('','',2);track.update(resource_id=track_id,description='Artist님의 Soft Bounce 트랙 선택')
     search=node('검색...','row_search_edit_text',3);search['resource_id']=EDITS+':id/row_search_edit_text'
     ui.nodes=[track,search];catalog=edits_audio_catalog_sha(ui.screen())
     # A background playback clock/index change cannot change the selected track identity.
     ui.nodes.append(node('00:02','play_time_stamp',4));track['index']=8
     c.select_edits_audio(job['id'],track['resource_id'],catalog)
+    original_description=track['description']
+    apply_button=node('', '', 9)
+    apply_button.update(resource_id='audio_bar_select_tap_target',
+                        description='트랙 선택 Soft Bounce')
+    ui.nodes.append(apply_button)
+    apply_sha=edits_audio_apply_sha(ui.screen(),apply_button)
     track['description']='a different track'
     with pytest.raises(MobileError):c.select_edits_audio(job['id'],track['resource_id'],catalog)
-    jobs.update(job['id'],'composer',edits_audio_applied=True)
+    with pytest.raises(MobileError):c.navigate(job['id'],9,apply_sha)
+    track['description']=original_description
+    apply_button['index']=10
+    c.navigate(job['id'],9,apply_sha)
+    assert jobs.get(job['id'])['edits_audio_applied']
     music=node('Soft Bounce','music');music['description']='오디오 트랙 \n Soft Bounce'
     slider=node('73.0','slider',1);slider['resource_id']='volume_slider'
     ui.nodes=[music,slider]
@@ -449,3 +479,113 @@ class FakeAdb:
         self.pushed.append(Path(local).name)
     def video_uri(self,remote):return 'content://media/external/video/media/123'
     def open_video(self,uri,package):self.opened.append((uri,package))
+
+
+class DelayedAckUI(FakeUI):
+    """Feed-style acknowledgement that appears only after a few observations."""
+    def __init__(self,label,after):
+        super().__init__('');self.label,self.after,self.captures=label,after,0
+    def capture(self,*args):
+        self.captures+=1
+        nodes=[node(self.label,'feed_banner')] if self.captures>self.after else []
+        return {'package':self.package,'sha256':'screen-hash','nodes':nodes,'xml':'<hierarchy/>'}
+
+
+def test_reconcile_waits_for_feed_account_banner_without_reclicking(prepared):
+    _,jobs,job=prepared
+    jobs.update(job['id'],'unknown')
+    sleeps=[]
+    ui=DelayedAckUI('mr.salrim 계정에 게시되었습니다',after=2)
+    c=ReelsController(jobs,FakeAdb(),ui,reconcile_wait=60,sleep=sleeps.append)
+    result=c.reconcile(job['id'])
+    assert result['phase']=='submitted' and result['platform_acknowledged'] and not result['media_verified']
+    assert ui.captures==3 and len(sleeps)==2 and ui.shares==0
+
+
+def test_reconcile_rejects_another_accounts_banner_and_stays_unknown(prepared):
+    _,jobs,job=prepared
+    jobs.update(job['id'],'unknown')
+    ui=DelayedAckUI('ggul_dol2 계정에 게시되었습니다',after=0)
+    c=ReelsController(jobs,FakeAdb(),ui,reconcile_wait=0,sleep=lambda s:None)
+    result=c.reconcile(job['id'])
+    assert result['phase']=='unknown' and '다른 계정' in result['message'] and ui.shares==0
+
+
+@pytest.mark.parametrize('answers,expected',[(False,'VPN에서 응답하지 않습니다'),(True,'포트 41000이 닫혀')])
+def test_preflight_tells_vpn_drop_apart_from_a_changed_port(monkeypatch,answers,expected):
+    from hotpost import mobile_device as mobile
+    adb=mobile.AdbDevice(DeviceConfig('10.9.0.50',41000),executable='fixture')
+    monkeypatch.setattr(mobile,'wireguard_route',lambda ip:{'InterfaceDescription':'WireGuard Tunnel','Status':'Up'})
+    def refuse(*args,**kwargs):raise OSError('timed out')
+    monkeypatch.setattr(mobile.socket,'create_connection',refuse)
+    monkeypatch.setattr(mobile,'phone_answers',lambda ip:answers)
+    with pytest.raises(MobileError,match=expected):adb.preflight()
+
+
+class NoGridAlbumAdb(FakeAdb):
+    """MediaStore rows for the job album; the transferred video is _id 123."""
+    def __init__(self,job,rows=None):
+        super().__init__();folder='/storage/emulated/0/Movies/Hotpost/'+job+'/'
+        self.rows=rows if rows is not None else [
+            (123,folder+'final.mp4',3,1000),(124,folder+'cover.png',1,1001)]
+    def command(self,*args):
+        lines=[f'Row: {i} _id={r[0]}, _data={r[1]}, media_type={r[2]}, date_added={r[3]}' for i,r in enumerate(self.rows)]
+        return '\n'.join(lines).encode()
+
+
+class NoGridAlbumUI(FakeUI):
+    """Edits album sheet whose grid tiles expose no accessibility nodes."""
+    def __init__(self,job,confirm=True):
+        from hotpost.mobile_reels import EDITS
+        super().__init__('');self.package=EDITS;self.confirm=confirm;self.taps=[];self.selected=False
+        header=node(job,'');header.update(resource_id='',bounds=[203,316,1168,382],package=EDITS)
+        close=node('','',1,'android.widget.Button');close.update(resource_id='',description='닫기',bounds=[28,265,161,433])
+        sheet=node('','',2,'android.widget.FrameLayout')
+        sheet.update(resource_id=EDITS+':id/bottom_sheet_container_view',bounds=[0,258,1440,2952])
+        self.base=[header,close,sheet]
+    def screen(self):
+        nodes=list(self.base)
+        if self.selected and self.confirm:
+            done=node('','',3,'android.view.View');done.update(resource_id='gallery_selected_media_tray_done',bounds=[1244,2672,1412,2840])
+            label=node('','',4,'android.view.View');label.update(resource_id='',description='완료',bounds=[1290,2718,1367,2795])
+            nodes+=[done,label]
+        return {'package':self.package,'sha256':'screen-hash','nodes':nodes,'xml':'<hierarchy/>'}
+    def tap(self,n):
+        self.taps.append(n['bounds']);self.selected=not self.selected
+
+
+def test_edits_video_fallback_taps_the_only_album_video_when_grid_has_no_nodes(prepared):
+    _,jobs,job=prepared;ui=NoGridAlbumUI(job['id']);adb=NoGridAlbumAdb(job['id'])
+    c=ReelsController(jobs,adb,ui,sleep=lambda s:None)
+    c.transfer(job['id']);jobs.update(job['id'],'composer',via='edits')
+    c.select_edits_video(job['id'],'screen-hash')
+    # Newest addition (the cover) is first; the video is the second tile below the header row.
+    assert ui.taps==[[480,433,960,913]] and ui.selected
+    selection=jobs.get(job['id'])['edits_media_selection']
+    assert selection['method']=='fallback_no_a11y_grid' and selection['grid_position']==1
+    assert selection['video_uri']=='content://media/external/video/media/123'
+
+
+def test_edits_video_fallback_taps_first_tile_when_album_holds_only_the_video(prepared):
+    _,jobs,job=prepared;folder='/storage/emulated/0/Movies/Hotpost/'+job['id']+'/'
+    ui=NoGridAlbumUI(job['id']);adb=NoGridAlbumAdb(job['id'],[(123,folder+'final.mp4',3,1000)])
+    c=ReelsController(jobs,adb,ui,sleep=lambda s:None)
+    c.transfer(job['id']);jobs.update(job['id'],'composer',via='edits')
+    c.select_edits_video(job['id'],'screen-hash')
+    assert ui.taps==[[0,433,480,913]] and jobs.get(job['id'])['edits_media_selection']['grid_position']==0
+
+
+@pytest.mark.parametrize('case',['extra_media','wrong_video','same_time','no_confirmation','already_selected','wrong_album'])
+def test_edits_video_fallback_stops_without_selection_when_a_condition_fails(prepared,case):
+    _,jobs,job=prepared;folder='/storage/emulated/0/Movies/Hotpost/'+job['id']+'/'
+    rows={'extra_media':[(123,folder+'final.mp4',3,1000),(124,folder+'cover.png',1,1001),(125,folder+'other.mp4',3,1002)],
+          'wrong_video':[(999,folder+'final.mp4',3,1000),(124,folder+'cover.png',1,1001)],
+          'same_time':[(123,folder+'final.mp4',3,1000),(124,folder+'cover.png',1,1000)]}.get(case)
+    ui=NoGridAlbumUI(job['id'],confirm=case!='no_confirmation');adb=NoGridAlbumAdb(job['id'],rows)
+    if case=='already_selected':ui.selected=True
+    if case=='wrong_album':ui.base[0]['text']='another album'
+    c=ReelsController(jobs,adb,ui,sleep=lambda s:None)
+    c.transfer(job['id']);jobs.update(job['id'],'composer',via='edits')
+    with pytest.raises(MobileError):c.select_edits_video(job['id'],'screen-hash')
+    assert not jobs.get(job['id']).get('edits_media_selection')
+    assert len(ui.taps) in (0,2) and (ui.selected==(case=='already_selected'))

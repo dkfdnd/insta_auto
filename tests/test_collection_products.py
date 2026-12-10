@@ -214,3 +214,87 @@ def test_follow_gate_then_new_product_dm_provenance(service):
     with pytest.raises(ValueError,match='DM 버튼'):
         service.advance('new',token,'product_verified',evidence(service,'wrong-message',product_url=PRODUCT,product_name='tent',dm_button_url='https://example.test/button',message_id='gate-message'))
     service.advance('new',token,'product_verified',evidence(service,'product',product_url=PRODUCT,product_name='tent',dm_button_url='https://example.test/button',message_id='product-message'))
+
+
+def public_landing(service, rows):
+    path=service.root/'obs'/'product-landing-details.json'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(rows,ensure_ascii=False),'utf8')
+    return path
+
+
+LANDING=dict(shortcode='new',username='author',at='2026-11-23T22:40:29.312Z',title='정싱 주방 선반 | 쿠팡',
+             url='https://www.coupang.com/vp/products/123?itemId=456&vendorItemId=789&lptag=AFother&portal=CREATOR')
+
+
+def test_public_landing_is_a_separate_state_and_never_advances_the_comment_queue(service):
+    from hotpost.collection_products import public_record, product_check_states
+    service.enqueue(report('new','other'))
+    with service.store.connect() as db:
+        effects=db.execute('SELECT COUNT(*) FROM effects').fetchone()[0]
+    before=service.get('new')
+    proof=public_landing(service,[dict(username='other',label='759. 선반',href='https://example.test/l/1'),LANDING])
+    record=service.record_public_landing('new',proof,profile_link='759')
+    assert record['status']=='public_landing_verified' and record['evidence_intact']
+    assert (record['product_id'],record['item_id'],record['vendor_item_id'])==('123','456','789')
+    assert record['product_url']==PRODUCT and record['title']=='정싱 주방 선반 | 쿠팡'
+    assert record['profile_link_number']=='759' and record['option_confirmed'] is False
+    assert record['comment_dm_evidence'] is False and record['own_creator_link_verified'] is False
+    assert record['evidence']['path']==str(proof.resolve())
+    # Existing queue state and the effects ledger are untouched.
+    assert service.get('new')==before
+    with service.store.connect() as db:
+        assert db.execute('SELECT COUNT(*) FROM effects').fetchone()[0]==effects
+    assert read_result(service.root,'new')['status']=='pending'
+    assert public_record(service.root,'new')['title']==record['title']
+    assert product_check_states(service.root)=={'new':'public_landing_verified','other':'pending'}
+    shown=service.show('new')
+    assert shown['upload_start']=='confirm_option_then_issue_own_one_link'
+    assert shown['queue']['status']=='pending' and shown['public_landing']['vendor_item_id']=='789'
+    assert service.show('other')['upload_start']=='find_product'
+    # The comment/DM path still starts normally; the public record is not a comment/DM proof.
+    assert begin(service)['status']=='comment_reserved'
+    # Idempotent for the same evidence; a different product is never overwritten.
+    assert service.record_public_landing('new',proof,profile_link='759')['recorded_at']==record['recorded_at']
+    other=public_landing(service,[{**LANDING,'url':PRODUCT.replace('789','790')}])
+    with pytest.raises(ValueError,match='덮어쓰지'):
+        service.record_public_landing('new',other)
+    # Evidence edited afterwards is reported, not silently trusted.
+    proof.write_text('[]','utf8')
+    assert public_record(service.root,'new')['evidence_intact'] is False
+    assert service.show('new')['upload_start']=='find_product'
+
+
+def test_public_landing_requires_exact_identity_matching_author_and_current_evidence(service):
+    service.enqueue(report('new'))
+    with pytest.raises(ValueError,match='벤더아이템'):
+        service.record_public_landing('new',public_landing(service,[{**LANDING,'url':'https://www.coupang.com/vp/products/123'}]))
+    with pytest.raises(ValueError,match='상품 상세'):
+        service.record_public_landing('new',public_landing(service,[{**LANDING,'url':'https://www.coupang.com/np/search?q=x'}]))
+    with pytest.raises(ValueError,match='원작성자'):
+        service.record_public_landing('new',public_landing(service,[{**LANDING,'username':'someone'}]))
+    with pytest.raises(ValueError,match='이전'):
+        service.record_public_landing('new',public_landing(service,[{**LANDING,'at':50}]))
+    with pytest.raises(ValueError,match='하나로'):
+        service.record_public_landing('new',public_landing(service,[LANDING,LANDING]))
+    with pytest.raises(ValueError,match='대기열'):
+        service.record_public_landing('absent',public_landing(service,[{**LANDING,'shortcode':'absent'}]))
+    outside=service.root.parent/'outside.json';outside.write_text(json.dumps([LANDING]),'utf8')
+    with pytest.raises(ValueError,match='data 폴더'):
+        service.record_public_landing('new',outside)
+    assert service.public_items()==[]
+
+
+def test_public_landing_profile_number_from_caption_and_cli_show(service, monkeypatch, capsys):
+    from hotpost import collection_products
+    r=report('new');r['posts'][0]['caption']='댓글에 ‘텐트’ 남겨주세요\n💌 프로필링크 19번에서도 확인 가능해요'
+    service.enqueue(r)
+    proof=public_landing(service,[LANDING])
+    with pytest.raises(ValueError,match='본문의 프로필'):
+        service.record_public_landing('new',proof,profile_link='20')
+    assert service.record_public_landing('new',proof)['profile_link_source']=='caption'
+    monkeypatch.setattr('hotpost.config.load_settings',lambda:SimpleNamespace(data_dir=service.root))
+    collection_products.main(['show','new'])
+    shown=json.loads(capsys.readouterr().out)
+    assert shown['public_landing']['profile_link_number']=='19'
+    assert shown['public_landing']['status']=='public_landing_verified'

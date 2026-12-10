@@ -57,7 +57,7 @@ def test_no_recent_posts_is_success(tmp_path,monkeypatch):
 def test_automatic_selection_uses_run_start_not_report_finish():
     started=1800000000
     rows=[{"shortcode":code,"kind":"reel","username":"u","tier":1,"rank_score":1,
-           "taken_at":stamp,"hot_detected_at":started,"views":10000}
+           "taken_at":stamp,"hot_detected_at":started,"views":100000}
           for code,stamp in [("boundary",started-86400),("new",started),("old",started-86401),("future",started+1)]]
     r={"generated_at":started+3600,"collection_started_at":started,"posts":rows,
        "accounts":[{"username":"u","followers":1000}]}

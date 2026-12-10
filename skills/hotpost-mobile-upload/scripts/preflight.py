@@ -23,9 +23,10 @@ def inspect(repo, shortcode=None):
         raise ValueError('실제 insta_auto 저장소를 --repo로 지정하세요.')
     sys.path.insert(0,str(repo))
     from hotpost.config import load_settings
-    from hotpost.installation_settings import read
+    from hotpost.installation_settings import read, littly_login_routes
     data=Path(load_settings(create_dirs=False).data_dir).resolve()
     setup=read(data)
+    logins=littly_login_routes(setup['values'])
     devices=[]
     paths=[('primary',data/'.mobile-device.json')]
     paths.extend((path.stem,path) for path in sorted((data/'mobile-devices').glob('*.json')))
@@ -33,7 +34,11 @@ def inspect(repo, shortcode=None):
         if not path.is_file():
             continue
         value=json.loads(path.read_text('utf8'))
-        devices.append({'device_id':device,'configured':bool(value.get('phone_ip') and value.get('adb_port')),
+        transport=value.get('transport') or 'wireguard'
+        # remote_usb (docs/PHONE_REMOTE_USB.md) is configured by its USB serial, not an IP:port.
+        configured=(bool(value.get('android_serial')) if transport=='remote_usb'
+                    else bool(value.get('phone_ip') and value.get('adb_port')))
+        devices.append({'device_id':device,'transport':transport,'configured':configured,
                         'identity_saved':bool(value.get('android_serial')),'live_connection_checked':False})
     jobs=[]
     for row in rows(data/'mobile-reels/jobs.sqlite3','jobs','SELECT id,phase,value FROM jobs'):
@@ -53,6 +58,8 @@ def inspect(repo, shortcode=None):
                'SELECT account,task_id,status FROM next_post_slots')
     return {'repo':str(repo),'data_dir':str(data),'read_only':True,
             'installation':setup,
+            'littly_logins':logins,
+            'missing_littly_login_accounts':[r['account'] for r in logins if not r['configured']],
             'installation_saved':read_configuration_exists(data),
             'devices':devices,'jobs':jobs,'next_post_slots':slots,
             'live_checks_required':['existing Chrome profile and Instagram discovery account',

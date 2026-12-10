@@ -79,8 +79,8 @@ def invariants(reference):
     return rows
 
 
-def inspect(reference, text):
-    issues=experience_issues(reference, text)
+def inspect(reference, text, *, allow_staged_experience=False):
+    issues=[] if allow_staged_experience else experience_issues(reference, text)
     anchors=invariants(reference)
     for part in sentences(text):
         clearance=next((r for r in anchors if r['kind']=='ground_clearance'),None)

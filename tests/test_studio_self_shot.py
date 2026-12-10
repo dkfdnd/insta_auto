@@ -56,7 +56,7 @@ def test_twenty_clip_limit_duplicate_and_failed_upload_cleanup(tmp_path, monkeyp
     assert studio.store.claim() is None
 
 
-def test_manual_text_starts_at_personal_voice_with_one_clip_and_no_search(tmp_path, monkeypatch):
+def test_manual_text_starts_at_ai_studio_voice_with_one_clip_and_no_search(tmp_path, monkeypatch):
     studio=Studio(Settings(data_dir=tmp_path), workers=False);t=create(studio)
     t=upload(studio,t['id'],monkeypatch)
     t=studio.action(t['id'],'use-sources',{'source_ids':[t['sources'][0]['id']]})
@@ -68,7 +68,7 @@ def test_manual_text_starts_at_personal_voice_with_one_clip_and_no_search(tmp_pa
     assert not t.get('reference_video') and not t.get('transcript_path')
     assert t['source_goal']['ready'] and not t['source_goal']['platform_targets']
     job=studio.store.claim();assert job['kind']=='voice'
-    assert job['payload']['voice_mode']=='personal_clone' and job['payload']['spoken_text']==TEXT
+    assert job['payload']['voice_mode']=='google_ai_studio' and job['payload']['spoken_text']==TEXT
     assert not job['payload'].get('voice_profile_id')
     assert not any(j['kind'] in {'rewrite','collect_sources','refresh_sources'} for j in studio.store.jobs(t['id']))
     for command in ('refresh-sources','use-sources'):
@@ -132,7 +132,6 @@ def test_auto_research_and_writing_use_owned_contract_without_reference_video(tm
     monkeypatch.setattr('hotpost.writing.jobs.Jobs.create',make)
     monkeypatch.setattr('hotpost.writing.jobs.Jobs.start',lambda _:None)
     monkeypatch.setattr(StudioAdapter,'_wait',lambda _,job:job)
-    monkeypatch.setattr('hotpost.local_compute.release_idle_voice',lambda *a,**k:{'status':'released'})
     t=upload(studio,t['id'],monkeypatch)
     studio.action(t['id'],'use-sources',{'source_ids':[t['sources'][0]['id']]})
     job=studio.store.claim();result=studio._prepare(studio.store.get(t['id']),job)

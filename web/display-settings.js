@@ -1,10 +1,13 @@
 (function () {
   const defaults = {detection:'today',period:24,kind:'all',tier:1,sort:'rank',assessment:'all',account:''};
-  async function request(options) {
-    const response=await fetch('/api/display-settings',{cache:'no-store',...options});
+  async function request(path, options) {
+    const response=await fetch(path,{cache:'no-store',...options});
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'화면 설정 저장/조회 실패');
-    return data.values;
+    return data;
+  }
+  function save(path, payload) {
+    return request(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   }
   function describe(s) {
     return [s.detection==='today'?'오늘 발견 · 한국 시간 00시부터':'최근 '+({24:'24시간',72:'3일',168:'7일',336:'14일',720:'30일'}[s.period])+' 내 발견',
@@ -17,5 +20,7 @@
     try{apply(JSON.parse(localStorage.getItem('hp-theme')));}catch(_){apply();}
     button.onclick=()=>{const next=button.textContent==='🌙'?'dark':'light';apply(next);try{localStorage.setItem('hp-theme',JSON.stringify(next));}catch(_){}};
   }
-  window.HotpostDisplay={defaults,load:()=>request(),save:values=>request({method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values})}),describe,theme};
+  window.HotpostDisplay={defaults,load:async()=>(await request('/api/display-settings')).values,
+    save:async values=>(await save('/api/display-settings',{values})).values,
+    savePublicationPeriod:period=>save('/api/publication-period',{period}),describe,theme};
 })();

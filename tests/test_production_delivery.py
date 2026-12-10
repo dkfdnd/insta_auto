@@ -22,7 +22,7 @@ def font():
 def test_style_preserves_content_geometry_and_source_plan(tmp_path, monkeypatch):
     font = tmp_path / 'font.ttf'
     font.write_bytes(b'test')
-    monkeypatch.setattr(delivery, 'checked_font', lambda *args, **kwargs: (font, ('KCC-Ganpan', 'Regular')))
+    monkeypatch.setattr(delivery, 'checked_font', lambda *args, **kwargs: (font, ('ONE Mobile POP', 'Regular')))
     plan = {'cover_spec': {'lines': ['제목', '둘째줄'], 'style': {'line_width': 900,
              'shadow_effect': {'blur': .8, 'alpha': .95}}, 'layout': ['old'], 'font_render_check': {'checked': True}},
             'caption_style': {'font_family': 'DSRefinedLetter M', 'shadow_effect': {'blur': .6, 'alpha': .9}},
@@ -30,7 +30,8 @@ def test_style_preserves_content_geometry_and_source_plan(tmp_path, monkeypatch)
     before = copy.deepcopy(plan)
     result = delivery.apply_current_style(plan, font)
     assert plan == before
-    assert result['cover_spec']['style'] == {'line_width': 900, 'shadow_effect': {'blur': 1., 'alpha': .95}}
+    assert result['cover_spec']['style'] == {**delivery.COVER_STYLE, 'shadow_effect': {'blur': 1., 'alpha': .95}}
+    assert result['cover_font_style']['font_family'] == 'ONE Mobile POP'
     assert result['caption_style']['shadow_effect'] == {'blur': .8, 'alpha': .9}
     assert result['caption_style']['font_family'] == 'DSRefinedLetter M'
     for field in ('captions', 'beats', 'voice'):

@@ -210,13 +210,20 @@ def inspect_record(record_path, *, video_id, task_id=None, run_id=None, producer
                 _verified_input(item, name)
     if path.read_bytes() != raw:
         raise ValueError('Final QA record changed during validation')
+    unresolved = [name for name in CHECK_ASSETS if checks[name]['status'] != '충족']
+    from .reference_variants import is_free
+    # Free variants (SHORTCODE.B/C) lifted the standard expression bans (user decision 2026-11-04).
+    if record['schema_version'] == 2 and not is_free(video_id):
+        from .writing.script_style import explicit_expression_issues
+        if explicit_expression_issues(Path(artifacts['script']['path']).read_text('utf-8')) and 'script' not in unresolved:
+            unresolved.append('script')
     return {"record_path": str(path), "record_sha256": hashlib.sha256(raw).hexdigest(),
             'schema_version': record['schema_version'],
             'input_binding': 'files' if record['schema_version'] == 2 else 'legacy_metadata_only',
             "video": verified["video"], "cover": verified["cover"],
             "task_id": record["task_id"], "run_id": record["run_id"],
             "producer": record["producer"], "edit_id": record["edit_id"],
-            "unresolved": [name for name in CHECK_ASSETS if checks[name]['status'] != '충족']}
+            "unresolved": unresolved}
 
 
 def main(argv=None):

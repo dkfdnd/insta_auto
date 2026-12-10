@@ -7,7 +7,7 @@ from .contract import receipt
 
 
 def review(text, reference, evidence_mode='benchmark', keyword=None, contract=None):
-    integrity = inspect(reference, text)
+    integrity = inspect(reference, text, allow_staged_experience=evidence_mode == 'benchmark')
     if evidence_mode == 'self_shot':
         integrity['issues'] = [i for i in integrity['issues'] if i['severity'] != 'copy']
         integrity['status'] = 'issues_found' if integrity['issues'] else 'no_flags'

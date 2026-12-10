@@ -91,7 +91,7 @@ def paint_cover(background, font_path, text, output, style=None):
     font_path = str(font_path)
     full = Image.new('RGBA', image.size)
     center = style.get('center', [width/2, height*.3125])
-    gap = min(style.get('line_gap', 160), height*.09)
+    gap = min(style.get('line_gap', 160), height*.13)  # 2026-11-09 POP cover: 240px gap keeps large lines apart
     for i, line in enumerate(lines):
         size = int((style.get('font_sizes') or [136,156])[min(i,1)])
         while size > 28 and ImageFont.truetype(font_path, size).getlength(line) > width*.82:
@@ -107,7 +107,7 @@ def paint_cover(background, font_path, text, output, style=None):
         row = Image.new('RGBA', image.size)
         draw = ImageDraw.Draw(row)
         y = center[1] + (i-(len(lines)-1)/2)*gap
-        draw.text((center[0], y), line, font=font, anchor='mm', fill='white' if i == 0 else '#ffdf40',
+        draw.text((center[0], y), line, font=font, anchor='mm', fill=(style.get('colors') or ['#ffffff', '#ffdf40'])[min(i, 1)],
                   stroke_width=int(style.get('outline', 5)), stroke_fill='black')
         shadow = Image.new('RGBA', image.size)
         alpha = row.getchannel('A').filter(ImageFilter.GaussianBlur(2))

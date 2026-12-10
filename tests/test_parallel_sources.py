@@ -47,7 +47,7 @@ def test_source_and_script_lanes_run_together_without_duplicate_jobs(tmp_path):
     assert source['kind']=='collect_sources' and script['kind']=='rewrite'
     finish(studio,script,{'text':'요리를 시작할 때 마늘 한 스푼이면 편하겠죠?'})
     voice=studio.store.claim('production')
-    assert voice['kind']=='voice' and voice['payload']['voice_mode']=='personal_clone'
+    assert voice['kind']=='voice' and voice['payload']['voice_mode']=='google_ai_studio'
     assert 'voice_profile_id' not in voice['payload']
     public=studio.public(studio.store.get(tid))
     steps={s['key']:s['status'] for s in public['pipeline'][0]['steps']}

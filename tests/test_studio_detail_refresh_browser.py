@@ -219,8 +219,6 @@ def test_shared_script_voice_settings_poll_backdrop_reopen_and_exact_production_
     assert script(page).input_value() == '목소리 화면에서 최종 수정한 대본'
     tab(page, 'voice')
     disclosure(page, 'voice-options')
-    page.locator('[data-choose-voice]').click()
-    page.locator('[data-select-voice=qwen-sohee]').click()
     page.locator('[data-field=speed]').fill('1.15')
     tab(page, 'sources')
     page.locator('[data-field="source:clip-0"]').uncheck()
@@ -233,7 +231,7 @@ def test_shared_script_voice_settings_poll_backdrop_reopen_and_exact_production_
     page.wait_for_function('document.querySelector("#detail")._task.pending_reproduction===true')
     body = next(body for action, body in calls if action == 'make-video')
     assert body['text'] == '목소리 화면에서 최종 수정한 대본'
-    assert body['voice_profile_id'] == 'qwen-sohee'
+    assert 'voice_profile_id' not in body
     assert body['speed'] == 1.15
     assert body['source_ids'] == [f'clip-{i}' for i in range(1,7)]
     assert t['pipeline'] == original_artifacts
@@ -259,24 +257,15 @@ def test_source_selection_clear_recheck_all_and_notice_dismiss(detail_page):
     assert page.locator('.sd-notice-popover').is_hidden()
 
 
-def test_voice_preview_filter_select_restore_default_and_dialog_backdrop(detail_page):
+def test_confirmed_ai_studio_voice_is_fixed_and_not_selectable(detail_page):
     page, _, _ = detail_page
     tab(page, 'voice')
     disclosure(page, 'voice-options')
-    page.locator('[data-choose-voice]').click()
-    page.locator('[data-gender=female]').click()
-    assert page.locator('.voice-choice').count() == 1
-    page.locator('[data-listen=qwen-sohee]').click()
-    page.wait_for_function('document.querySelector("[data-voice-audio]").currentTime>0')
-    page.locator('[data-select-voice=qwen-sohee]').click()
-    assert page.locator('[data-field=voice-profile]').input_value() == 'qwen-sohee'
-    page.locator('[data-choose-voice]').click()
-    page.locator('[data-select-voice=""]').click()
-    assert page.locator('[data-field=voice-profile]').input_value() == ''
-    page.locator('[data-choose-voice]').click()
-    page.mouse.click(3, 3)
+    button = page.locator('[data-choose-voice]')
+    assert button.is_disabled() and button.inner_text() == 'Arlo 확정'
+    assert page.locator('[data-current-voice]').inner_text() == 'Arlo · Google AI Studio'
+    assert page.locator('[data-field=voice-profile]').input_value() == 'Arlo'
     assert page.locator('.voice-dialog').count() == 0
-    assert page.locator('#work-drawer').is_visible()
 
 
 def test_candidates_apply_and_still_work_after_manual_script_edit(detail_page):
@@ -325,8 +314,6 @@ def test_discard_returns_all_inputs_to_current_settings_and_preserves_result(det
     tab(page, 'voice')
     disclosure(page, 'voice-options')
     page.locator('[data-field=speed]').fill('1.2')
-    page.locator('[data-choose-voice]').click()
-    page.locator('[data-select-voice=qwen-aiden]').click()
     tab(page, 'sources')
     page.locator('[data-pf=clear-sources]').click()
     page.locator('[data-pf=discard-feedback]').click()
@@ -337,7 +324,7 @@ def test_discard_returns_all_inputs_to_current_settings_and_preserves_result(det
     assert script(page).input_value() == old_script
     tab(page, 'voice')
     assert page.locator('[data-field=speed]').input_value() == '1'
-    assert page.locator('[data-field=voice-profile]').input_value() == ''
+    assert page.locator('[data-field=voice-profile]').input_value() == 'Arlo'
     tab(page, 'results')
     assert page.locator('[data-result-preview]').get_attribute('src') == '/final.mp4'
     assert t['pipeline'] == old_pipeline
@@ -387,12 +374,12 @@ def test_actual_http_script_source_voice_changes_create_one_run_preserve_complet
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     from hotpost.studio_http import StudioHTTP
-    from hotpost.voicebench_adapter import VoiceBenchAdapter
+    from hotpost.ai_studio_adapter import AiStudioAdapter
     from test_studio_workflow import prepared, complete
 
     monkeypatch.setattr('hotpost.source_policy.current_policy', lambda settings=None: dict(version=2, minimum_total=1, platform_minimums={}))
-    monkeypatch.setattr(VoiceBenchAdapter, 'voices', lambda self: dict(personal_default=dict(available=True), voices=[dict(id='qwen-sohee',name='소희',gender='female',model='Qwen',available=True)]))
-    monkeypatch.setattr(VoiceBenchAdapter, 'default_voice_status', lambda self: dict(ready=True, default_voice_kind='personal', errors=[]))
+    monkeypatch.setattr(AiStudioAdapter, 'voices', lambda self: dict(personal_default=dict(available=True), voices=[dict(id='qwen-sohee',name='소희',gender='female',model='Qwen',available=True)]))
+    monkeypatch.setattr(AiStudioAdapter, 'default_voice_status', lambda self: dict(ready=True, default_voice_kind='personal', errors=[]))
     studio, task_id = prepared.__wrapped__(tmp_path)
     def add_source(s, db):
         second = copy.deepcopy(s['sources'][0])

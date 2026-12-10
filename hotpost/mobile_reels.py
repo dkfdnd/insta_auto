@@ -21,11 +21,34 @@ NAV_LABELS = {'다음','Next','릴스','릴','Reel','Reels','동영상','Video',
               '프로필','Profile','표지 편집','커버 수정','Edit cover','새 프로젝트','New project','추가','Add','계속','Continue',
               '카메라 롤에서 추가','Add from camera roll','표지','Cover','갤러리','Gallery','최근','Recents'}
 EDITS_HANDOFF = {'Instagram에 공유','인스타그램에 공유','Share to Instagram','내보내기','Export'}
-PROFILE_TITLES = ('action_bar_title','profile_header_username','row_profile_header_username')
+EDITS_AUDIO_TRACK_ID = re.compile(r'audio_browser_(?:preview_track_\d+_\d+_TRACK_\d+|track_\d+_\d+)')
+# 2026-11-22: some accounts' own profile shows the username as profile_header_prominent_name (no action_bar_title).
+PROFILE_TITLES = ('action_bar_title','profile_header_username','row_profile_header_username','profile_header_prominent_name')
 CAPTION_IDS = ('caption','creation_text','write_a_caption')
 CAPTION_CLASSES = ('android.widget.EditText', 'android.widget.AutoCompleteTextView')
 ACKNOWLEDGEMENTS = ('릴스가 공유되었습니다','게시물이 공유되었습니다','Your reel has been shared',
                     'Your post has been shared','Reel shared')
+# 2026-11: 최근 Instagram은 공유 직후 별도 안내 없이 피드 상단에 "<계정> 계정에 게시되었습니다"를 띄운다.
+# 계정명이 들어 있는 안내는 이 작업의 게시 계정과 같을 때만 완료로 인정한다.
+ACCOUNT_ACKNOWLEDGEMENT = re.compile(r'@?([A-Za-z0-9._]+)\s*계정에\s*게시되었습니다|Posted to @?([A-Za-z0-9._]+)')
+RECONCILE_WAIT_SECONDS = 90
+RECONCILE_INTERVAL_SECONDS = 5
+
+
+def acknowledgement(nodes, account):
+    """Return 'ok', 'wrong_account' or None for the share-result screen."""
+    wrong = False
+    for n in nodes:
+        label = node_label(n)
+        match = ACCOUNT_ACKNOWLEDGEMENT.search(label)
+        if match:
+            if (match[1] or match[2]) == account:
+                return 'ok'
+            wrong = True
+            continue
+        if any(ack in label for ack in ACKNOWLEDGEMENTS):
+            return 'ok'
+    return 'wrong_account' if wrong else None
 UNSAFE_PHASES = ('submitting','unknown','submitted')
 
 
@@ -273,12 +296,50 @@ def node_label(node):
 def edits_audio_catalog_sha(screen):
     """Bind music choice to the visible catalog, excluding the playing timeline behind it."""
     rows = [{'id': n['resource_id'], 'description': n['description'], 'bounds': n['bounds']}
-            for n in screen['nodes'] if n['resource_id'].startswith('audio_browser_preview_track_')]
+            for n in screen['nodes'] if EDITS_AUDIO_TRACK_ID.fullmatch(n['resource_id'])]
     search = [n['text'] for n in screen['nodes']
               if n['resource_id'] == EDITS + ':id/row_search_edit_text']
     if screen['package'] != EDITS or not rows or len(search) != 1:
         raise MobileError('Edits의 음악 검색 목록을 확인하지 못했습니다.')
     return package_digest({'package': EDITS, 'tracks': rows, 'search': search})
+
+
+def edits_audio_apply_sha(screen, node):
+    # The preview keeps playing while the selected track and its apply button stay fixed.
+    return package_digest({
+        'catalog_sha256': edits_audio_catalog_sha(screen),
+        'control': {key: value for key, value in node.items() if key != 'index'},
+    })
+
+
+def is_tray_done(node):
+    return node['resource_id'].rsplit('/', 1)[-1] == 'gallery_selected_media_tray_done'
+
+
+def edits_album_video_position(adb, job, state):
+    """Return the video's grid slot: one video, plus the cover image only in albums sent before 2026-12-10."""
+    folder = '/storage/emulated/0/Movies/Hotpost/' + job + '/'
+    if not re.fullmatch(r'[a-f0-9]{32}', job):
+        raise MobileError('올바른 작업 사진첩이 아닙니다.')
+    output = adb.command('shell', 'content', 'query', '--uri', 'content://media/external/file',
+                         '--projection', '_id:_data:media_type:date_added',
+                         '--where', '"_data LIKE \'' + folder + '%\'"').decode('utf8', 'replace')
+    rows = []
+    for line in output.splitlines():
+        found = re.search(r'_id=(\d+), _data=(.+?), media_type=(\d+), date_added=(\d+)', line)
+        if found:
+            rows.append({'id': int(found[1]), 'path': found[2], 'type': int(found[3]), 'added': int(found[4])})
+    names = sorted((r['path'].removeprefix(folder), r['type']) for r in rows)
+    if names not in ([('final.mp4', 3)], [('cover.png', 1), ('final.mp4', 3)]):
+        raise MobileError('전용 사진첩에 이 작업의 영상 1개만 있는지 확인하지 못했습니다.')
+    video = next(r for r in rows if r['type'] == 3)
+    if 'content://media/external/video/media/' + str(video['id']) != state['video_uri']:
+        raise MobileError('전송 영상의 갤러리 식별자가 바뀌었습니다.')
+    if len(rows) == 2 and rows[0]['added'] == rows[1]['added']:
+        raise MobileError('전용 사진첩의 정렬 순서를 확정하지 못했습니다.')
+    # Edits lists the newest addition first.
+    ordered = sorted(rows, key=lambda r: r['added'], reverse=True)
+    return ordered.index(video)
 
 
 def unique(nodes, predicate, reason):
@@ -297,9 +358,11 @@ def check_screen(screen, *, edits=False):
 
 
 class ReelsController:
-    def __init__(self, jobs, adb, ui, *, device_id='primary'):
+    def __init__(self, jobs, adb, ui, *, device_id='primary', reconcile_wait=RECONCILE_WAIT_SECONDS,
+                 sleep=time.sleep):
         self.jobs,self.adb,self.ui = jobs,adb,ui
         self.device_id = device_name(device_id)
+        self.reconcile_wait,self.sleep = reconcile_wait,sleep
 
     def state(self, job):
         state = self.jobs.get(job)
@@ -319,7 +382,22 @@ class ReelsController:
 
     def inspect(self, job):
         self.check_device(self.jobs.get(job))
-        return self.ui.capture(self.jobs.folder(job), 'screen-'+str(time.time_ns()))
+        screen = self.ui.capture(self.jobs.folder(job), 'screen-'+str(time.time_ns()))
+        if screen['package'] == EDITS:
+            try:
+                screen['edits_audio_catalog_sha256'] = edits_audio_catalog_sha(screen)
+            except MobileError:
+                # Most Edits screens do not show the audio catalog.
+                pass
+            apply_buttons = [node for node in screen['nodes']
+                             if node['resource_id'] == 'audio_bar_select_tap_target']
+            if len(apply_buttons) == 1:
+                try:
+                    screen['edits_audio_apply_sha256'] = edits_audio_apply_sha(screen, apply_buttons[0])
+                except MobileError:
+                    # The preview can briefly appear before the catalog is rendered.
+                    pass
+        return screen
 
     def transfer(self, job):
         state = self.state(job)
@@ -328,11 +406,10 @@ class ReelsController:
             raise MobileError('connect로 실제 휴대폰 식별자를 먼저 저장하세요.')
         if state['phase'] not in ('prepared','transferred'):
             raise MobileError('작성 화면을 연 작업은 다시 전송하지 않고 현재 화면에서 이어가세요.')
-        files = {}
-        for kind, row in state['package']['media'].items():
-            remote = f'/sdcard/Movies/Hotpost/{job}/{row["name"]}'
-            self.adb.push(self.jobs.folder(job)/row['name'],remote,row['sha256'])
-            files[kind] = remote
+        # 2026-12-08/12-10 user rule: the cover is the video's first frame, never a separate phone file.
+        row = state['package']['media']['video']
+        files = {'video': f'/sdcard/Movies/Hotpost/{job}/{row["name"]}'}
+        self.adb.push(self.jobs.folder(job)/row['name'],files['video'],row['sha256'])
         uri = self.adb.video_uri(files['video'])
         return self.jobs.update(job,'transferred',remote=files,video_uri=uri,device_serial=serial)
 
@@ -364,10 +441,21 @@ class ReelsController:
         self.state(job)
         screen = self.ui.screen()
         check_screen(screen,edits=True)
-        if screen['sha256']!=screen_sha:
+        if screen['sha256'] == screen_sha:
+            node = unique(screen['nodes'],lambda n:n['index']==index,'현재 화면 요소가 없습니다.')
+        elif screen['package'] == EDITS:
+            node = unique(screen['nodes'], lambda n:n['resource_id']=='audio_bar_select_tap_target',
+                          '화면이 바뀌었습니다. inspect로 현재 화면을 다시 읽으세요.')
+        else:
             raise MobileError('화면이 바뀌었습니다. inspect로 현재 화면을 다시 읽으세요.')
-        node = unique(screen['nodes'],lambda n:n['index']==index,'현재 화면 요소가 없습니다.')
         label = node_label(node)
+        audio_title = re.search(r'님의 (.+) 트랙 선택',
+                                (self.jobs.get(job).get('edits_audio_selection') or {}).get('description',''))
+        edits_audio_apply = (screen['package']==EDITS and node['resource_id']=='audio_bar_select_tap_target'
+                             and audio_title and audio_title[1] in label)
+        if screen['sha256'] != screen_sha and not (
+                edits_audio_apply and edits_audio_apply_sha(screen, node) == screen_sha):
+            raise MobileError('화면이 바뀌었습니다. inspect로 현재 화면을 다시 읽으세요.')
         account_names = set(ACCOUNTS) | {self.jobs.get(job)['package']['account']}
         profile_switch = node['resource_id'].rsplit('/',1)[-1] in PROFILE_TITLES
         profile_create = (node['resource_id'].rsplit('/',1)[-1] == 'profile_header_create_button'
@@ -385,10 +473,6 @@ class ReelsController:
         edits_audio = screen['package']==EDITS and label in ('오디오 추가', 'Add audio')
         edits_return = (screen['package']==EDITS and label == '취소'
                         and any(n['text']=='공유 위치 선택' for n in screen['nodes']))
-        audio_title = re.search(r'님의 (.+) 트랙 선택',
-                                (self.jobs.get(job).get('edits_audio_selection') or {}).get('description',''))
-        edits_audio_apply = (screen['package']==EDITS and node['resource_id']=='audio_bar_select_tap_target'
-                             and audio_title and audio_title[1] in label)
         edits_music_control = (screen['package']==EDITS and audio_title
                                and node['resource_id']==EDITS+':id/clips_action_bar_volume_controls_button'
                                and label in ('볼륨','Volume')
@@ -426,10 +510,12 @@ class ReelsController:
         screen = self.ui.screen(); check_screen(screen, edits=True)
         if screen['package'] != EDITS or screen['sha256'] != screen_sha:
             raise MobileError('Edits 갤러리의 현재 화면을 다시 확인하세요.')
-        unique(screen['nodes'], lambda n: n['text'] == job, '현재 작업의 전용 사진첩을 선택하세요.')
-        node = unique(screen['nodes'], lambda n:
-                      n['resource_id'] == EDITS + ':id/gallery_picker_grid_item_container'
-                      and n['description'].startswith(('동영상 썸네일', 'Video thumbnail')),
+        header = unique(screen['nodes'], lambda n: n['text'] == job, '현재 작업의 전용 사진첩을 선택하세요.')
+        grid = [n for n in screen['nodes'] if n['resource_id'] == EDITS + ':id/gallery_picker_grid_item_container']
+        if not grid:
+            # Some Edits builds draw the album grid without accessibility nodes (2026-12-04).
+            return self._select_edits_video_without_grid(job, state, screen, header, screen_sha)
+        node = unique(grid, lambda n: n['description'].startswith(('동영상 썸네일', 'Video thumbnail')),
                       '전용 사진첩의 영상 하나를 확인하지 못했습니다.')
         if self.adb.video_uri(state['remote']['video']) != state['video_uri']:
             raise MobileError('전송 영상의 갤러리 식별자가 바뀌었습니다.')
@@ -439,22 +525,49 @@ class ReelsController:
             'video_sha256': state['package']['media']['video']['sha256']})
         return self.inspect(job)
 
-    def select_cover(self, job, screen_sha):
-        state = self.state(job)
-        if state['phase'] not in ('composer','ready'):
-            raise MobileError('작성 화면에서 표지를 선택하세요.')
-        screen = self.ui.screen(); check_screen(screen)
-        if screen['sha256'] != screen_sha:
-            raise MobileError('현재 표지 사진첩을 다시 확인하세요.')
-        unique(screen['nodes'], lambda n: n['text']==job, '현재 작업의 전용 사진첩을 선택하세요.')
-        node = unique(screen['nodes'], lambda n: n['resource_id']==INSTAGRAM+':id/gallery_image'
-                      and n['description'].startswith(('사진 썸네일','Photo thumbnail')),
-                      '전용 사진첩의 표지 한 장을 확인하지 못했습니다.')
-        actual = self.adb.command('shell','toybox','sha256sum',state['remote']['cover']).decode().split()[0]
-        if actual != state['package']['media']['cover']['sha256']:
-            raise MobileError('폰의 표지 파일이 준비한 파일과 다릅니다.')
-        self.ui.tap(node)
-        self.jobs.update(job,'composer',selected_cover_sha256=actual,cover_review=None)
+    def _select_edits_video_without_grid(self, job, state, screen, header, screen_sha):
+        """Tap the job album's only video by its MediaStore order when the grid has no a11y nodes."""
+        if self.adb.video_uri(state['remote']['video']) != state['video_uri']:
+            raise MobileError('전송 영상의 갤러리 식별자가 바뀌었습니다.')
+        position = edits_album_video_position(self.adb, job, state)
+        nodes = screen['nodes']
+        if any(is_tray_done(n) for n in nodes):
+            raise MobileError('Edits 갤러리에 이미 선택된 미디어가 있습니다. 선택을 해제한 뒤 다시 확인하세요.')
+        sheet = unique(nodes, lambda n: n['resource_id'] == EDITS + ':id/bottom_sheet_container_view',
+                       'Edits 갤러리 시트를 확인하지 못했습니다.')
+        left, top, right, bottom = sheet['bounds']
+        hx, hy, hr, hb = header['bounds']
+        if not (left <= hx and hr <= right and top <= hy and hb <= bottom):
+            raise MobileError('Edits 갤러리 시트의 사진첩 제목을 확인하지 못했습니다.')
+        # The header row is the album title and its close button; the grid starts below it.
+        height, middle = hb - hy, (hy + hb) // 2
+        row = [n for n in nodes if top <= n['bounds'][1] and 0 < n['bounds'][3] - n['bounds'][1] <= 3 * height
+               and abs((n['bounds'][1] + n['bounds'][3]) // 2 - middle) <= height]
+        grid_top = max(n['bounds'][3] for n in row + [header])
+        tile = (right - left) // 3
+        x0, y0 = left + position * tile, grid_top
+        if tile <= 0 or y0 + tile > bottom:
+            raise MobileError('Edits 갤러리 칸 위치를 계산하지 못했습니다.')
+        target = {'index': -1, 'text': '', 'description': 'fallback grid tile', 'resource_id': '',
+                  'class': '', 'package': EDITS, 'bounds': [x0, y0, x0 + tile, y0 + tile]}
+        self.ui.tap(target)
+        after = None
+        for _ in range(5):
+            self.sleep(1)
+            after = self.ui.screen()
+            if after['package'] == EDITS and any(is_tray_done(n) for n in after['nodes']):
+                break
+        if not (after and after['package'] == EDITS and
+                sum(is_tray_done(n) for n in after['nodes']) == 1 and
+                sum(node_label(n) in ('완료', 'Done') for n in after['nodes']) == 1 and
+                sum(n['text'] == job for n in after['nodes']) == 1):
+            self.ui.tap(target)
+            raise MobileError('대체 선택 뒤 Edits 선택 표시(완료)를 확인하지 못해 선택을 해제했습니다.')
+        self.jobs.update(job, 'composer', edits_media_selection={
+            'album': job, 'video_uri': state['video_uri'], 'screen_sha256': screen_sha,
+            'video_sha256': state['package']['media']['video']['sha256'],
+            'method': 'fallback_no_a11y_grid', 'grid_position': position,
+            'tap_bounds': target['bounds'], 'after_screen_sha256': after['sha256']})
         return self.inspect(job)
 
     def select_edits_audio(self, job, track_id, catalog_sha):
@@ -463,7 +576,7 @@ class ReelsController:
         if state.get('via') != 'edits' or edits_audio_catalog_sha(screen) != catalog_sha:
             raise MobileError('Edits의 현재 오디오 선택 화면을 다시 확인하세요.')
         node = unique(screen['nodes'], lambda n: n['resource_id'] == track_id
-                      and re.fullmatch(r'audio_browser_preview_track_\d+_\d+_TRACK_\d+', n['resource_id']),
+                      and EDITS_AUDIO_TRACK_ID.fullmatch(n['resource_id']),
                       '관찰된 Edits 음악 항목 하나를 선택하세요.')
         self.ui.tap(node)
         self.jobs.update(job, 'composer', edits_audio_selection={
@@ -480,15 +593,29 @@ class ReelsController:
                 or not state.get('edits_audio_applied') or not title
                 or percent != state.get('requested_music_volume_percent')):
             raise MobileError('현재 음악과 요청한 볼륨을 확인하세요.')
-        unique(screen['nodes'], lambda n: n['description'].startswith('오디오 트랙') and title[1] in n['description'],
-               '선택된 음악 트랙을 확인하지 못했습니다.')
+        labeled = [n for n in screen['nodes']
+                   if n['description'].startswith('오디오 트랙') and title[1] in n['description']]
+        track_proof = 'labeled_audio_track'
+        if len(labeled) != 1:
+            # 2026-11-18: the stacked timeline no longer exposes the music track's title to
+            # accessibility. Accept the single unlabeled track button inside the audio tray only
+            # when this job's own apply step recorded the selected title (operator checks the PNG).
+            trays = [n for n in screen['nodes'] if n['resource_id'] == EDITS + ':id/clips_editor_audio_tray']
+            inside = lambda n, t: (t['bounds'][0] <= n['bounds'][0] and n['bounds'][2] <= t['bounds'][2]
+                                   and t['bounds'][1] <= n['bounds'][1] and n['bounds'][3] <= t['bounds'][3])
+            buttons = [n for n in screen['nodes'] if len(trays) == 1 and n['class'] == 'android.widget.Button'
+                       and not n['description'] and not n['text'] and inside(n, trays[0])]
+            if labeled or len(buttons) != 1 or not state.get('edits_audio_applied'):
+                raise MobileError('선택된 음악 트랙을 확인하지 못했습니다.')
+            track_proof = 'unlabeled_audio_tray_track_after_recorded_apply'
         unique(screen['nodes'], lambda n: n['resource_id']=='volume_slider' and n['text']==f'{percent:.1f}',
                '현재 음악 볼륨이 요청한 값과 다릅니다.')
         proof = self.ui.capture(self.jobs.folder(job), 'edits-music-volume-verified')
         if proof['sha256'] != screen_sha:
             raise MobileError('볼륨 확인 중 화면이 바뀌었습니다.')
         return self.jobs.update(job, 'composer', edits_audio_volume_verified=True,
-                                edits_audio_volume_percent=percent, edits_volume_screen_sha256=screen_sha)
+                                edits_audio_volume_percent=percent, edits_volume_screen_sha256=screen_sha,
+                                edits_audio_track_proof=track_proof)
 
     def ready_screen(self, state):
         screen = self.ui.screen();check_screen(screen)
@@ -520,19 +647,33 @@ class ReelsController:
         image = path.with_suffix('.png')
         proof = json.loads(path.read_text('utf8'))
         expected = state['package']['account']
+        nodes = proof.get('nodes') or []
+        notice = any(n['resource_id']==INSTAGRAM+':id/snackbar_message'
+                     and n['text']==expected+'님으로 로그인함' for n in nodes)
+        # 2026-11-17: the sign-in notice no longer appears on every handoff. The composer's own
+        # "함께 공유할 위치" row lists the composing account's Threads profile (it changed with the
+        # Instagram account in the same handoff test), so accept that row as the app's account label.
+        texts = [n['text'] for n in nodes if n.get('text')]
+        crosspost = ('함께 공유할 위치...' in texts and any(
+            t == expected and i+1 < len(texts) and texts[i+1].startswith('Threads · ')
+            for i, t in enumerate(texts)))
+        titles = {n['text'] for n in nodes if n['resource_id']==INSTAGRAM+':id/action_bar_title'}
+        # The composer's own "미리 보기" (reel preview) renders the posting account's username.
+        preview = ('미리 보기' in titles and any(
+            n['resource_id']==INSTAGRAM+':id/username' and n['text']==expected for n in nodes))
         if (state.get('via') != 'edits' or not state.get('edits_handoff_at')
                 or path.stat().st_mtime < state['edits_handoff_at']
                 or (state.get('profile_check') or {}).get('account') != expected
                 or proof.get('package') != INSTAGRAM
-                or not any(n['resource_id']==INSTAGRAM+':id/snackbar_message'
-                           and n['text']==expected+'님으로 로그인함' for n in proof['nodes'])
-                or not any(n['resource_id']==INSTAGRAM+':id/action_bar_title'
-                           and n['text']=='새로운 릴스' for n in proof['nodes'])):
+                or not (((notice or crosspost) and '새로운 릴스' in titles) or preview)):
             raise MobileError('같은 Edits 전달에서 앱이 표시한 로그인 계정 근거가 필요합니다.')
         return self.jobs.update(job, state['phase'], composer_account_proof={
             'account': expected, 'path': str(path), 'sha256': digest(path),
             'image_path': str(image), 'image_sha256': digest(image),
-            'handoff_at': state['edits_handoff_at'], 'method': 'app_signin_notice_same_handoff'})
+            'handoff_at': state['edits_handoff_at'],
+            'method': ('app_signin_notice_same_handoff' if notice else
+                       'composer_crosspost_account_same_handoff' if crosspost and '새로운 릴스' in titles else
+                       'composer_preview_username_same_handoff')})
 
     def validate_handoff_account(self, state):
         proof = state.get('composer_account_proof') or {}
@@ -621,20 +762,31 @@ class ReelsController:
         self.check_device(state)
         if state['phase'] not in ('submitting','unknown','submitted'):
             raise MobileError('공유를 시도한 작업만 결과를 확인합니다.')
-        try:
-            screen = self.ui.capture(self.jobs.folder(job),'share-result-'+str(time.time_ns()))
-            check_screen(screen)
-            found = any(any(ack in node_label(n) for ack in ACKNOWLEDGEMENTS) for n in screen['nodes'])
-            if found:
-                result = self.jobs.update(job,'submitted',platform_acknowledged=True,media_verified=False,
-                                          message='앱의 공유 완료 안내 확인. 공개 릴스의 계정/영상 확인은 별도입니다.')
-                self.jobs.release_phone(job)
-                return result
-        except Exception:
-            pass
         if state['phase']=='submitted':
             return state
-        return self.jobs.update(job,'unknown',message='공유 완료 안내를 확인하지 못했습니다. 재게시 없이 현재 앱/프로필에서 확인하세요.')
+        # 업로드 진행 중에는 안내가 몇십 초 뒤에 뜬다. 관찰만 반복하고 공유 버튼은 다시 누르지 않는다.
+        account = state['package']['account']
+        deadline = time.monotonic()+max(0,self.reconcile_wait)
+        wrong_account = False
+        while True:
+            try:
+                screen = self.ui.capture(self.jobs.folder(job),'share-result-'+str(time.time_ns()))
+                check_screen(screen)
+                found = acknowledgement(screen['nodes'],account)
+                if found=='ok':
+                    result = self.jobs.update(job,'submitted',platform_acknowledged=True,media_verified=False,
+                                              message='앱의 공유 완료 안내 확인. 공개 릴스의 계정/영상 확인은 별도입니다.')
+                    self.jobs.release_phone(job)
+                    return result
+                wrong_account = wrong_account or found=='wrong_account'
+            except Exception:
+                pass
+            if time.monotonic()>=deadline:
+                break
+            self.sleep(RECONCILE_INTERVAL_SECONDS)
+        message = ('다른 계정의 게시 안내가 보입니다. 재게시 없이 게시 계정을 확인하세요.' if wrong_account else
+                   '공유 완료 안내를 확인하지 못했습니다. 재게시 없이 현재 앱/프로필에서 확인하세요.')
+        return self.jobs.update(job,'unknown',message=message)
 
     def confirm_result(self, job, post_url, screen_sha):
         """Explicit operator result confirmation after an ambiguous share; never re-submit."""

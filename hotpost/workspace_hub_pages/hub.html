@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotpost 작업실 입구</title>
+<link rel="stylesheet" href="/hub.css">
+</head>
+<body>
+<main>
+  <h1>Hotpost 작업실 입구</h1>
+  <p class="muted">들어갈 작업실을 고르세요. 작업실마다 주소(포트)가 달라 기록이 섞이지 않아요.</p>
+  <p id="hub-error" class="trust" hidden></p>
+  <div id="hub-cards" class="cards" aria-live="polite"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  const cards = document.getElementById('hub-cards');
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function card(title, body, href, link, state) {
+    const box = element('section', 'card');
+    box.append(element('h2', '', title));
+    if (state != null) box.append(element('span', 'state ' + (state ? 'on' : 'off'), state ? '켜져 있어요' : '꺼져 있어요'));
+    box.append(element('p', 'muted', body));
+    const anchor = element('a', 'enter', link);
+    anchor.href = href;
+    box.append(anchor);
+    return box;
+  }
+  async function load() {
+    let result = null;
+    try {
+      const response = await fetch('/api/hub', {cache: 'no-store'});
+      result = await response.json();
+      if (!response.ok) throw new Error(result.error || '');
+    } catch (error) {
+      const notice = document.getElementById('hub-error');
+      notice.textContent = error.message || '작업실 목록을 불러오지 못했어요.';
+      notice.hidden = false;
+    }
+    cards.textContent = '';
+    for (const item of result?.workspaces || []) {
+      cards.append(card(item.label, item.running ? item.url.replace('http://', '') + ' 에서 열려 있어요.'
+        : '서버가 꺼져 있어요. 그 작업실에서 게시용 서버를 켠 뒤 들어가세요.', item.url, '들어가기', item.running));
+    }
+    cards.append(card('성과 비교', '작업실별 성과, 같은 원본 맞대결, 확인이 필요한 업로드를 한 화면에서 봐요.',
+      '/compare', '성과 비교 보기', null));
+  }
+  load();
+})();
+</script>
+</body>
+</html>

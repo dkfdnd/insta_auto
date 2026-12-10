@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Hotpost Littly Login",
+  "version": "1.0.3",
+  "description": "Uses one queued Windows credential on the Littly login form.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyFlMnxLyTbk6LA2acdPha1nTlb1lw9f4zsY+CLy3h8ZFLLkI5mm5jSMTS/1nQfekI9TucVU4I7BcRM0dK6mnN2qAiQ/YcAgPS/NFk/eSK8/4N4jBZGcSI+YGVngQ078mJ1gIdlBElwAlnxWtKlRjH7O590sFRJTEUeEq3BWqJLFtj+ekq8bZhWNYJA1nPeM8BHUjtno28Z8ki17B1gWcnUsdYvyPIjhuVNzpaf2YcMUtD6F5WbYLk27ETsuX+76S23wlB2nAKdDsXFod1BJxkoKESkJbUN+/dbi903OufQ4KlY/Tf7LqtBg5qmqmGoud2bj2sRq+J0f1izQMGiwqRQIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{
+    "matches": ["https://app.litt.ly/login"],
+    "js": ["login.js"],
+    "run_at": "document_idle"
+  }]
+}

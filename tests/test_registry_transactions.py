@@ -102,7 +102,7 @@ def test_context_is_read_only_and_does_not_invent_live_monitoring(tmp_path, caps
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
     main(['--registry', str(path), 'context', 'first'])
     recovered = json.loads(capsys.readouterr().out)
-    assert recovered['next_action'] == 'require_explicit_resume_and_new_progress_evidence'
+    assert recovered['next_action'] == 'check_authorized_same_run_recovery_and_new_progress_evidence'
     assert recovered['grants_execution_authority'] is False
     assert recovered['worker_observation'].startswith('unverified')
     assert recovered['stage'] == 'source_acquisition' and recovered['revision'] == 2

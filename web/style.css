@@ -239,10 +239,6 @@ tr.acc.on td { background: var(--accent-soft); }
 
 /* ---- 모니터링 계정 관리 ---- */
 .accounts-page { padding-bottom: 40px; }
-.collection-health { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px; }
-.collection-health > div { display: flex; flex-direction: column; gap: 3px; padding: 13px 15px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
-.collection-health span { color: var(--muted); font-size: 12px; font-weight: 600; }
-.collection-health b { font-size: 14px; }
 .account-add-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
 .account-form { display: grid; grid-template-columns: minmax(240px, 1.5fr) minmax(200px, 1fr) auto; gap: 10px; align-items: end; }
 .account-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); font-weight: 700; }
@@ -274,7 +270,6 @@ tr.acc.on td { background: var(--accent-soft); }
   .account-form { grid-template-columns: 1fr; }
   .account-row { grid-template-columns: 42px 1fr auto; }
   .account-stats { grid-column: 2 / -1; flex-wrap: wrap; }
-  .collection-health { grid-template-columns: 1fr; }
 }
 #studio-selection[hidden]{display:none!important}
 
@@ -341,6 +336,17 @@ tr.acc.on td { background: var(--accent-soft); }
 .notification-empty { text-align:center; color:var(--muted); padding:25px; }
 .notification-panel { background:var(--panel); }
 .main-navigation{flex-wrap:wrap}
+.post-format-nav{display:flex;gap:8px;padding-top:14px;padding-bottom:4px}
+.post-format-nav .btn{display:inline-flex;align-items:center;min-height:44px}
+.post-format-nav [aria-current="page"]{color:var(--accent);background:var(--accent-soft);border-color:var(--accent)}
+.carousel-candidates{padding-top:20px;padding-bottom:40px}
+.carousel-grid{margin:14px 0 0;padding:0;list-style:none}
+.carousel-card{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:18px;min-width:0;overflow-wrap:anywhere}
+.carousel-card h2,.carousel-card p{margin:0}
+.carousel-card h2{font-size:18px}
+.carousel-card .carousel-counts{font-size:13px;color:var(--muted)}
+.carousel-card .carousel-idea{font-size:14px;line-height:1.6;flex:1}
+.carousel-card .btn{display:inline-flex;align-items:center;min-height:44px}
 .collection-notifications>.icon-button,.collection-notification-panel .icon-button{width:48px;height:48px}
 .collection-notification-panel{left:var(--collection-panel-left,auto);right:var(--collection-panel-right,0);top:calc(100% + 10px);width:420px;max-height:70vh;max-height:70dvh;overflow:auto;border-radius:16px}
 .collection-notification-panel .notification-head{justify-content:space-between}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>게시물 표시 설정 · Hotpost</title>
+  <link rel="stylesheet" href="style.css?v=14-coupang-settings">
+</head>
+<body>
+<header class="top"><div class="wrap top-inner">
+  <div><a class="settings-back" href="/">← 터진 게시물로 돌아가기</a><h1>설정</h1></div>
+  <nav class="top-right"><a class="btn ghost" href="setup.html">내 계정 연결</a><button class="btn ghost" id="theme-toggle" aria-label="테마 전환">🌙</button></nav>
+</div></header>
+<main class="wrap settings-page">
+  <section class="section settings-panel">
+    <h2>목록 표시</h2>
+    <form id="publication-settings">
+      <div class="toolbar">
+        <label class="setting-field"><span class="field-label">게시 시각</span>
+          <select name="period" aria-describedby="period-help" disabled>
+            <option value="24">최근 24시간</option>
+            <option value="72" selected>최근 3일</option>
+            <option value="168">최근 7일</option>
+          </select>
+        </label>
+        <button class="btn" type="submit" disabled>설정 저장</button>
+      </div>
+      <p class="hint" id="period-help">마지막 수집 시작 시각을 기준으로 게시물의 업로드 시각을 필터링합니다. 7일 보기에는 보관된 이전 수집 결과가 포함되며, 해당 게시물의 조회수는 당시 관측값입니다.</p>
+      <p id="settings-status" role="status">설정을 불러오는 중…</p>
+    </form>
+  </section>
+</main>
+<script src="display-settings.js?v=publication-period"></script>
+<script src="publication-settings.js"></script>
+</body>
+</html>

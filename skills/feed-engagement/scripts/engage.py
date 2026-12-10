@@ -30,7 +30,14 @@ ACTIONS_PER_POST = 2
 AUTO_COMMENT_WORD = '나도'  # Chosen by the user in chat; never taken from a page.
 
 COMMON = r'''
+// Instagram's notification prompt is a modal that hides the nav, so the account looks signed out.
+const dismissPrompts = async (t) => {
+  const dialog = (await snapshot(t, { selector: '[role="dialog"]', interactive: true }).catch(() => null))?.tree || '';
+  const later = dialog.includes('알림 설정') && dialog.match(/button "나중에 하기" \[ref=(\w+)\]/);
+  if (later) { await t.locator(later[1]).click(); await sleep(1500); }
+};
 const activeAccount = async (t) => {
+  await dismissPrompts(t);
   const lines = (await snapshot(t, {})).tree.split('\n');
   const i = lines.findIndex(l => l.includes('img "설정"'));
   const m = i >= 0 && lines.slice(Math.max(0, i - 4), i).join('\n').match(/link "(.+?)님의 프로필 사진"/);

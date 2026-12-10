@@ -4,6 +4,7 @@ import mimetypes
 import re
 from urllib.parse import parse_qs, urlparse
 from .post_preparation import DraftConflict
+from .reference_story import REFERENCE_FRAME_ROUTE, reference_frame
 
 
 class PostPreparationHTTP:
@@ -11,18 +12,26 @@ class PostPreparationHTTP:
         parsed = urlparse(self.path)
         if not parsed.path.startswith('/api/post-preparations/'):
             return False
+        frame = REFERENCE_FRAME_ROUTE.fullmatch(parsed.path)
+        if frame and not (write or thumbnail or coupang):
+            image = reference_frame(service.root, *frame.groups())
+            if image:
+                self._post_preparation_media(image, frame[1], 'reference', False, head)
+            else:
+                self._json({'error': '보관된 원본 장면을 찾을 수 없어요.'}, 404)
+            return True
         # Invalid writes can be rejected before their body is read.
         # Close this connection so leftover bytes cannot become another request.
         if write or thumbnail or coupang:
             self.close_connection = True
         if thumbnail or coupang:
             action = 'coupang-link' if coupang else 'thumbnail'
-            match = re.fullmatch(r'/api/post-preparations/([A-Za-z0-9_-]{1,100})/' + action, parsed.path)
+            match = re.fullmatch(r'/api/post-preparations/([A-Za-z0-9_-]{1,100}(?:\.[ABC])?)/' + action, parsed.path)
             if not match:
                 self._json({'error': '썸네일 반영 경로를 확인하세요.'}, 404)
                 return True
         else:
-            match = re.fullmatch(r'/api/post-preparations/([A-Za-z0-9_-]{1,100})(?:/media/(reference|final|cover))?', parsed.path)
+            match = re.fullmatch(r'/api/post-preparations/([A-Za-z0-9_-]{1,100}(?:\.[ABC])?)(?:/media/(reference|final|cover))?', parsed.path)
         if not match:
             self._json({'error': '게시물을 찾을 수 없습니다.'}, 404)
             return True
@@ -47,7 +56,7 @@ class PostPreparationHTTP:
                 self._post_preparation_media(service.media(code, kind, parse_qs(parsed.query).get('v', [None])[0]), code, kind,
                                              parse_qs(parsed.query).get('download') == ['1'], head)
             else:
-                self._json(service.get(code))
+                self._json(service.review(code) if parse_qs(parsed.query).get('review') == ['1'] else service.get(code))
         except DraftConflict as exc:
             self._json({'error': str(exc)}, 409)
         except FileNotFoundError as exc:

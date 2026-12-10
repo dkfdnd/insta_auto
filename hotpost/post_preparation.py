@@ -9,6 +9,7 @@ import sqlite3
 import time
 from .post_preparation_content import build_copy, build_dm_copy, DM_MESSAGE
 from .post_media_rules import DISCLOSURE_VERSION, without_opening_interjection
+from .post_reference import original_post_url, original_video
 
 # Compatibility for historical callers; configured installations use accounts().
 ACCOUNTS = ('mr.salrim', '__ariddaum__')
@@ -21,7 +22,8 @@ class DraftConflict(ValueError):
 
 
 def shortcode(value):
-    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
+    # A/B/C editions of one reference are addressed as SHORTCODE.A/B/C (2026-11-10).
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}(?:\.[ABC])?', value):
         raise ValueError('올바른 게시물을 선택하세요.')
     return value
 
@@ -137,17 +139,28 @@ class PostPreparation:
         registry_path = self.root / 'reference-status.json'
         if not registry_path.is_file():
             return None
-        from .reference_registry import load
-        production = load(registry_path)['posts'].get(code, {}).get('production', {})
+        from .reference_registry import load, standard_variant
+        base, _, variant = code.partition('.')
+        post = load(registry_path)['posts'].get(base, {})
+        variants = post.get('variants', {})
+        # A가 not_selected인 레퍼런스는 처음 완료된 편을 완성본으로 읽는다.
+        production = (variants.get(variant, {}) if variant
+                      else variants.get(standard_variant(variants)) or post.get('production', {}))
         if production.get('state') != 'completed':
             return None
         empty = {'run_id': production.get('run_id'), 'edit_id': None, 'script': '', 'cover_text': '',
-                 'media': {'reference': None, 'final': None, 'cover': None}, 'media_version': None,
+                 'media': {'reference': original_video(self.root, base), 'final': None, 'cover': None}, 'media_version': None,
                  'base_final': None, 'thumbnail_background': None, 'thumbnail_font': None,
                  'spoken_text': '', 'publication_rules': {}, 'thumbnail_style': {}, 'thumbnail_ready': False}
         path = self._file(production.get('qa_evidence'))
         if path is None:
             return empty
+        if path.suffix.lower() == '.md' and re.fullmatch(r'[a-f0-9]{64}', production.get('final_sha256') or ''):
+            archived = self._independent_source(code, finalized_sha=production['final_sha256'])
+            if archived:
+                archived['run_id'] = production.get('run_id')
+                archived['media']['reference'] = empty['media']['reference'] or archived['media']['reference']
+                return archived
         try:
             qa = json.loads(path.read_text('utf-8'))
             video = self._file(qa['artifacts']['video']['path'])
@@ -171,6 +184,14 @@ class PostPreparation:
                 plan = json.loads(plan_path.read_text('utf-8'))
                 lines = plan.get('cover_spec', {}).get('lines')
                 empty['cover_text'] = '\n'.join(str(line) for line in lines) if isinstance(lines, list) else plan.get('cover_text', '')
+                plan_text = plan.get('script_text')
+                revision = plan.get('caption_revision') or {}
+                original = empty['spoken_text'].strip()
+                if (revision.get('selected_script_sha256') == qa['artifacts']['script']['sha256']
+                        and revision.get('before') and isinstance(revision.get('after'), str)):
+                    original = original.replace(revision['before'], revision['after'], 1)
+                if original and isinstance(plan_text, str) and plan_text.strip() == original:
+                    empty['_story_inputs'] = (path, qa, plan)
             receipt_path = self._file(video.parent / 'delivery-receipt.json')
             if receipt_path:
                 receipt = json.loads(receipt_path.read_text('utf-8'))
@@ -185,7 +206,7 @@ class PostPreparation:
             pass
         return empty
 
-    def _independent_source(self, code):
+    def _independent_source(self, code, *, finalized_sha=None):
         """Read a verified independent delivery without creating a Studio task."""
         path = self.root / 'post-preparations' / code / 'independent.json'
         try:
@@ -193,6 +214,8 @@ class PostPreparation:
                 return None
             value = json.loads(path.read_text('utf-8'))
             if value.get('completion_verified') is not True:
+                return None
+            if finalized_sha and value['sha256'].get('final') != finalized_sha:
                 return None
             final, cover = (self._file(value.get(key)) for key in ('final', 'cover'))
             if not final or not cover:
@@ -202,7 +225,7 @@ class PostPreparation:
             for key, media in (('final', final), ('cover', cover)):
                 if hashlib.sha256(media.read_bytes()).hexdigest() != value['sha256'][key]:
                     return None
-            version = value['version']
+            version = finalized_sha or value['version']
             if not isinstance(version, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', version):
                 return None
             spoken = value['spoken_text']
@@ -253,14 +276,86 @@ class PostPreparation:
         from .post_coupang_link import status as coupang_status
         thumbnail = {**job_status(self, code), 'ready': source['thumbnail_ready'], 'applied_text': source['cover_text']}
         suffix = '?v=' + source['media_version'] if source['media_version'] else ''
+        reference_url = original_post_url(self.root, code.partition('.')[0])
         return {'shortcode': code, 'accounts': self.accounts(), 'draft': draft,
                 'revision': row['revision'] if row else 0, 'updated': row['updated'] if row else None,
                 'source_run_id': source['run_id'], 'source_edit_id': source['edit_id'],
                 'thumbnail': thumbnail,
                 'coupang_link': coupang_status(self, code),
                 'collection_product': collection_product,
+                'reference_url': reference_url,
+                'reference_embed': reference_url + 'embed/' if reference_url and not source['media']['reference'] else None,
                 'media': {key: f'/api/post-preparations/{code}/media/{key}' + (suffix if key in ('final','cover') else '') if value else None
                           for key, value in source['media'].items()}}
+
+    def review(self, code):
+        """Return the evidence for one completed video, without loading its publication draft."""
+        from .reference_registry import load, standard_variant
+        code = shortcode(code)
+        base, _, requested = code.partition('.')
+        post = load(self.root / 'reference-status.json')['posts'].get(base, {})
+        variants = post.get('variants', {})
+        editions = [f'{base}.{edition}' for edition in 'ABC'
+                    if variants.get(edition, {}).get('state') == 'completed']
+        completed = (code in editions if requested else
+                     bool(editions) or post.get('production', {}).get('state') == 'completed')
+        if not completed:
+            raise FileNotFoundError('완성기록을 찾을 수 없습니다.')
+        review_id = code if requested or not editions else f'{base}.{standard_variant(variants)}'
+        source = self.source(review_id)
+        suffix = '?v=' + source['media_version'] if source['media_version'] else ''
+        story = None
+        script_sha = None
+        if inputs := source.get('_story_inputs'):
+            from .story_review import build_story
+            path, qa, plan = inputs
+            script_sha = qa['artifacts']['script']['sha256']
+            gate_path = self._file(path.parent / 'stage-gates' / 'script.end.json')
+            gate = None
+            if gate_path:
+                try:
+                    gate = json.loads(gate_path.read_text('utf-8-sig')) if gate_path.stat().st_size <= 1024 * 1024 else None
+                except (OSError, ValueError):
+                    pass
+            try:
+                story = build_story(source['spoken_text'], qa, plan, gate)
+            except (ValueError, TypeError, AttributeError):
+                # A missing or malformed historical annotation must not hide the video.
+                pass
+        from .reference_story import reference_story
+        original = reference_story(self.root, base, review_id, script_sha, source['media_version'])
+        return {'review_id': review_id, 'editions': editions, 'title': source['cover_text'].strip(), 'story': story,
+                'reference': original,
+                'script': source['spoken_text'] if source['media']['final'] else '',
+                'media': {kind: f'/api/post-preparations/{review_id}/media/{kind}' + suffix
+                          if source['media'][kind] else None for kind in ('final', 'cover')}}
+
+    def completed(self):
+        """All registered completions, independent of the latest ranking window.
+
+        This is a projection of existing completion records, never a QA/state update.
+        Missing local media stays visible as a completion with unavailable files.
+        """
+        from .reference_registry import load
+        from .daily_ranking import public_production
+        items = []
+        for code, entry in load(self.root / 'reference-status.json')['posts'].items():
+            production = public_production(code, entry.get('production', {}))
+            if production['state'] != 'completed' or not production.get('completed_video_ready'):
+                continue
+            code = shortcode(code)
+            source = self.source(code)
+            reference = entry.get('reference', {})
+            history = entry['production'].get('history', [])
+            completed_at = next((h.get('at') for h in reversed(history) if h.get('to') == 'completed'),
+                                entry['production'].get('updated_at'))
+            suffix = '?v=' + source['media_version'] if source['media_version'] else ''
+            items.append({'shortcode': code, 'username': reference.get('username', ''),
+                          'title': source['cover_text'].strip(), 'completed_at': completed_at,
+                          'production': production,
+                          'media': {kind: f'/api/post-preparations/{code}/media/{kind}' + suffix
+                                    if source['media'][kind] else None for kind in ('final', 'cover')}})
+        return sorted(items, key=lambda item: (item['completed_at'] or '', item['shortcode']), reverse=True)
 
     def save(self, code, payload):
         code = shortcode(code)

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -128,6 +129,28 @@ def test_pair_uses_korean_date_short_filename_and_current_applied_thumbnail(setu
     assert Path(result['thumbnail']).read_bytes() == source['media']['cover'].read_bytes()
     assert [exports.digest(Path(result[key])) for key in ('video', 'thumbnail')] == result['sha256']
     assert not (destination / '.video-export.lock').exists()
+
+
+def test_save_cli_checks_variant_qa_and_saves_its_exact_media(setup, monkeypatch, capsys):
+    _, source, config, destination, _ = setup
+    record_path = source['qa_record']
+    monkeypatch.setattr(sys, 'argv', ['publication_export', '--config', str(config),
+        'save', 'post.A', '--topic', '선반', '--qa-record', str(record_path),
+        '--video', str(source['media']['final']), '--cover', str(source['media']['cover']),
+        '--run-id', source['run_id'], '--edit-id', source['edit_id']])
+    with pytest.raises(SystemExit) as error:
+        exports.main()
+    assert error.value.code == 1
+    assert not list(destination.iterdir())
+
+    record = json.loads(record_path.read_text('utf-8'))
+    record['video_id'] = 'post.A'
+    record_path.write_text(json.dumps(record), encoding='utf-8')
+    exports.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'saved'
+    assert '검토본' not in Path(result['video']).parts
+    assert [exports.digest(Path(result[key])) for key in ('video', 'thumbnail')] == result['sha256']
 
 
 def test_new_save_rejects_missing_or_wrong_run_qa(setup):

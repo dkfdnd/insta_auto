@@ -49,7 +49,7 @@ test('running to waiting transition removes every activity marker from the produ
 test('garlic instructions name real missing inputs and do not demand download or approval',()=>{
   const g=w.guidance({shortcode:'DeEau5JxJfy',automation:{protocol:2,active:false},production_blockers:['personal_clone_unavailable','core_footage_gap']});
   assert.equal(g.kind,'blocked');assert.match(g.body,/대본 승인 때문에 멈춘 것이 아닙니다/);
-  assert.match(g.items[0],/본인 참조 음성/);assert.match(g.items[1],/닭고기·샐러드/);
+  assert.match(g.items[0],/Google AI Studio/);assert.match(g.items[1],/닭고기·샐러드/);
   assert.match(g.footer,/준비가 부족하면/);
 });
 

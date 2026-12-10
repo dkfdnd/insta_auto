@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 import hashlib
 from datetime import datetime, timezone
@@ -23,6 +24,47 @@ def report(*posts):
             "collection_started_at": epoch(24, 8)}
 
 
+def test_source_quality_cannot_block_on_unreviewed_alternatives_and_prose_only(tmp_path):
+    registry = load(tmp_path / 'registry.json')
+    sync(registry, report(post('a', 24, 1)), 'report.json')
+    mark(registry, 'a', 'in_progress', 'Bound producer and monitor', expected='unknown',
+         stage='source', task_id='task-a', run_id='run-a', owner='producer', monitor='monitor')
+    before = json.loads(json.dumps(registry))
+    with pytest.raises(ValueError, match='hold review'):
+        mark(registry, 'a', 'blocked', 'Exact closing cut missing; context intervals not reviewed',
+             expected='in_progress', reason='source_quality_hold')
+    assert registry == before
+
+
+def test_register_unranked_reel_preserves_ranking_and_existing_production(tmp_path, capsys):
+    path = tmp_path / "registry.json"
+    registry = load(path)
+    sync(registry, report(post("ranked", 24, 1)), "report.json")
+    save(path, registry)
+    args = ["--registry", str(path), "register-unranked", "fallback", "--username", "chae2home",
+            "--published-at", "2025-10-24T09:00:00+09:00", "--category", "생활·기타",
+            "--evidence", "Confirmed latest reel and reviewed product"]
+    main(args)
+    registry = load(path)
+    assert [item["video_id"] for item in ranked(registry)] == ["ranked"]
+    assert registry["report"]["candidate_count"] == 1
+    fallback = registry["posts"]["fallback"]
+    assert "rank" not in fallback["reference"]
+    assert fallback["reference"]["in_latest_report"] is False
+    assert fallback["production"]["state"] == "unknown"
+    mark(registry, "fallback", "not_started", "Audited existing work", expected="unknown")
+    for variant in ("A", "B"):
+        mark(registry, f"fallback.{variant}", "not_selected", "Fallback selection is for 3안",
+             expected="not_started", reason="User chose the ddong.out fallback only")
+    mark(registry, "fallback.C", "in_progress", "User chose 3안", expected="not_started",
+         task_id="task-c", run_id="run-c", owner="producer-c", monitor="monitor-c")
+    save(path, registry)
+    main(args)
+    reread = load(path)
+    assert reread["posts"]["fallback"] == registry["posts"]["fallback"]
+    assert "existing reference preserved" in capsys.readouterr().out
+
+
 def test_latest_published_date_then_daily_score_and_status_preserved(tmp_path):
     path = tmp_path / "registry.json"
     registry = load(path)
@@ -39,6 +81,22 @@ def test_latest_published_date_then_daily_score_and_status_preserved(tmp_path):
     assert registry["posts"]["new-high"]["production"]["state"] == "paused"
     assert registry["posts"]["older"]["reference"]["in_latest_report"] is False
     assert [item["video_id"] for item in ranked(registry)] == ["new-high"]
+
+
+def test_report_refresh_preserves_variant_production(tmp_path):
+    registry = load(tmp_path / "registry.json")
+    sync(registry, report(post("reel", 24, 1)), "report.json")
+    mark(registry, "reel", "not_started", "Audited", expected="unknown")
+    mark(registry, "reel.A", "in_progress", "Bound workers", expected="not_started",
+         stage="voice", task_id="task-a", run_id="run-a", owner="producer", monitor="watcher")
+    before = deepcopy(registry["posts"]["reel"])
+
+    sync(registry, report(post("reel", 24, 3)), "next-report.json")
+
+    refreshed = registry["posts"]["reel"]
+    assert refreshed["reference"]["rank_score"] == 3
+    assert refreshed["production"] == before["production"]
+    assert refreshed["variants"] == before["variants"]
 
 
 def test_new_video_requires_explicit_held_video_decision_and_distinct_monitor(tmp_path):
@@ -132,3 +190,28 @@ def test_completion_needs_qa_and_read_only_view_does_not_write(tmp_path, capsys,
     assert production["final_sha256"] == sha(video)
     assert production["cover_sha256"] == sha(cover)
     assert production["qa_record_sha256"] == sha(qa)
+    assert production["stage"] == "deliver"  # 완료 stage는 마지막 단계로 맞춘다(2026-11-24)
+
+
+def test_discarded_variants_free_the_queue_and_are_never_reselected(tmp_path):
+    from hotpost.daily_ranking import select_next
+    registry = load(tmp_path / "registry.json")
+    sync(registry, report(post("dropped", 24, 2), post("next", 24, 1)), "report.json")
+    mark(registry, "dropped", "not_started", "Audited", expected="unknown")
+    mark(registry, "dropped.A", "in_progress", "Bound workers", expected="not_started",
+         stage="storage_wait", task_id="task-a", run_id="run-a", owner="producer", monitor="watcher")
+    with pytest.raises(ValueError, match="user's decision"):
+        mark(registry, "dropped.A", "discarded", "User said discard", expected="in_progress")
+    mark(registry, "dropped.A", "discarded", "User said discard", expected="in_progress",
+         reason="User discarded this reference")
+    assert registry["posts"]["dropped"]["production"]["state"] == "not_started"
+    for variant in ("B", "C"):
+        mark(registry, f"dropped.{variant}", "discarded", "User said discard", expected="not_started",
+             reason="User discarded this reference")
+    assert registry["posts"]["dropped"]["production"]["state"] == "discarded"
+    assert registry["posts"]["dropped"]["variants"]["A"]["run_id"] == "run-a"
+    mark(registry, "next", "not_started", "Audited", expected="unknown")
+    choice = select_next(registry)
+    assert (choice["action"], choice["video_id"]) == ("start", "next")
+    mark(registry, "next.A", "in_progress", "Bound workers", expected="not_started",
+         task_id="task-n", run_id="run-n", owner="producer", monitor="watcher")

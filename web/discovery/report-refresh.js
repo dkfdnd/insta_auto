@@ -3,7 +3,8 @@
   'use strict';
 
   function create({initial, onReport, fetchReport}) {
-    const signature = report => [report.generated_at, report.criteria?.version, report.posts?.length].join(':');
+    const signature = report => [report.generated_at, report.criteria?.version, report.posts?.length,
+      report.history_posts?.length].join(':');
     let current = signature(initial);
     let inFlight = null;
 

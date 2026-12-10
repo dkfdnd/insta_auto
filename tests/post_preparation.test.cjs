@@ -6,14 +6,14 @@ const dm='본 포스팅은 쿠팡파트너스 활동의\n일환으로 제품 구
 function fixture(){return {accounts:['mr.salrim','__ariddaum__'],revision:0,coupang_link:{status:'idle',payload:{}},draft:{selected_accounts:[],thumbnail_options:{recommended:'기존 표지',hook:'후킹',curiosity:'궁금증',benefit:'이득'},selected_thumbnail:'recommended',caption:'우리 대본 ✨',pinned_comment:'댓글',product_link:'',dm_message:dm,dm_button_text:'변기 위 빈자리, 수납으로 바꾸기'},media:{final:'/final.mp4',reference:'/ref.mp4',cover:'/cover.jpg'}};}
 function harness(fetch,navigator={}){const {document,window}=parseHTML('<html><body><div id="root"></div></body></html>');let timer;vm.runInNewContext(code,{window,document,navigator,fetch,AbortController,URL,setTimeout:fn=>(timer=fn,1),clearTimeout:()=>{},console});return {root:document.querySelector('#root'),window,timer:()=>timer?.()};}
 const response=(data,status=200)=>({ok:status<400,status,json:async()=>structuredClone(data)});
-test('four editable choices, both accounts and draft inputs survive a save without replacing DOM',async()=>{
- const puts=[],d=fixture();const h=harness(async(url,options={})=>{if(options.method==='PUT'){puts.push(JSON.parse(options.body));return response({revision:puts.length});}return response(d);});
+test('four editable choices and saved account metadata survive edits without account selection UI',async()=>{
+ const puts=[],d=fixture();d.draft.selected_accounts=['mr.salrim','__ariddaum__'];const h=harness(async(url,options={})=>{if(options.method==='PUT'){puts.push(JSON.parse(options.body));return response({revision:puts.length});}return response(d);});
  const view=h.window.PostPreparation.mount(h.root,{shortcode:'post'});await tick();
  assert.equal(h.root.querySelectorAll('[name=prep-thumbnail]').length,4);
  assert.equal(h.root.querySelector('[name=prep-link]').value,'');
  assert.equal(h.root.querySelectorAll('a[href*="studio"]').length,0);
  const caption=h.root.querySelector('[name=prep-caption]');caption.value='바꾼 내용';
- h.root.querySelectorAll('[name=prep-account]').forEach(el=>{el.checked=true;el.setAttribute('checked','');});
+ assert.equal(h.root.querySelectorAll('[name=prep-account]').length,0);
  caption.dispatchEvent(new h.window.Event('input',{bubbles:true}));h.timer();await tick();
  assert.deepEqual(puts[0].draft.selected_accounts,['mr.salrim','__ariddaum__']);
  assert.equal(puts[0].draft.caption,'바꾼 내용');assert.equal(h.root.querySelector('[name=prep-caption]'),caption);
@@ -40,6 +40,20 @@ test('late response after closing cannot replace the next screen and draft text 
  const clean=harness(async()=>response(malicious));clean.window.PostPreparation.mount(clean.root,{shortcode:'post'});await tick();assert.equal(clean.root.querySelectorAll('img').length,0);assert.equal(clean.root.querySelector('[name=prep-caption]').value,malicious.draft.caption);
 });
 
+test('the original reel link survives a missing playback file in the discovery modal', async () => {
+  const draft = fixture();
+  draft.media.reference = null;
+  const {window, root} = harness(async () => response(draft));
+  const code = 'DgL1hZczzeh';
+  const view = window.PostPreparation.mount(root, {shortcode: code, url: `https://www.instagram.com/example/reel/${code}/?igsh=x`});
+  await tick();
+  assert.equal(root.querySelector('[data-media="reference"] a').getAttribute('href'), `https://www.instagram.com/reel/${code}/`);
+  view.close();
+  window.PostPreparation.mount(root, {shortcode: 'DgLlmBhyQLG', url: `https://www.instagram.com/reel/${code}/`});
+  await tick();
+  assert.equal(root.querySelector('[data-media="reference"] a'), null);
+});
+
 test('thumbnail button waits for saved words, shows progress, and refreshes only the finished media',async()=>{
  const initial=fixture();initial.thumbnail={ready:true,status:'idle',applied_text:'old title'};
  let releaseSave,postCount=0,getCount=0,posted;
@@ -52,14 +66,16 @@ test('thumbnail button waits for saved words, shows progress, and refreshes only
   return response(fresh);
  });
  h.window.PostPreparation.mount(h.root,{shortcode:'post'});await tick();
- const video=h.root.querySelector('video');video.pause=()=>{};video.load=()=>{};
+ const video=h.root.querySelector('[data-media="final"] video');video.pause=()=>{};video.load=()=>{};
+ const reference=h.root.querySelector('[data-media="reference"] video');
  const copy=h.root.querySelector('[data-copy="recommended"]');copy.value='새 문구';copy.dispatchEvent(new h.window.Event('input',{bubbles:true}));
  const button=h.root.querySelector('[data-apply-thumbnail]');button.click();await tick();
  assert.equal(postCount,0);assert.equal(button.disabled,true);assert.match(button.textContent,/반영 중/);
  releaseSave();await tick();await tick();assert.equal(postCount,1);assert.equal(posted.revision,1);
  assert.equal(h.root.querySelector('[data-thumbnail-status]').classList.contains('is-running'),true);
- h.timer();await tick();assert.equal(h.root.querySelector('video'),video);assert.equal(video.getAttribute('src'),'/fresh.mp4?v=job');
- assert.equal(h.root.querySelector('.prep-download').getAttribute('href'),'/fresh.mp4?v=job&download=1');
+ h.timer();await tick();assert.equal(h.root.querySelector('[data-media="final"] video'),video);assert.equal(video.getAttribute('src'),'/fresh.mp4?v=job');
+ assert.equal(h.root.querySelector('.prep-header [data-download-final]').getAttribute('href'),'/fresh.mp4?v=job&download=1');
+ assert.equal(reference.getAttribute('src'),'/ref.mp4');
  assert.equal(copy.value,'새 문구');assert.match(h.root.querySelector('[data-thumbnail-status]').textContent,/반영 완료/);
 });
 
@@ -69,7 +85,7 @@ test('thumbnail start failure keeps existing media and offers another attempt',a
  h.window.PostPreparation.mount(h.root,{shortcode:'post'});await tick();
  h.root.querySelector('[data-apply-thumbnail]').click();await tick();await tick();
  assert.match(h.root.querySelector('[data-thumbnail-status]').textContent,/저장한 문구/);
- assert.equal(h.root.querySelector('video').getAttribute('src'),'/final.mp4');
+ assert.equal(h.root.querySelector('[data-media="final"] video').getAttribute('src'),'/final.mp4');
  assert.equal(h.root.querySelector('[data-apply-thumbnail]').disabled,false);
 });
 

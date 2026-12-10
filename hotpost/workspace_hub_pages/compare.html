@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotpost 성과 비교</title>
+<link rel="stylesheet" href="/hub.css">
+</head>
+<body>
+<main>
+  <p><a href="/">← 작업실 입구</a></p>
+  <h1>성과 비교</h1>
+  <p id="compare-status" class="muted" aria-live="polite">성과를 불러오는 중…</p>
+
+  <section class="trust" aria-labelledby="trust-title">
+    <strong id="trust-title">읽기 전에</strong>
+    <p>계정이 달라 두 사람의 숫자를 그대로 비교하면 안 됩니다. 믿을 수 있는 것은 같은 계정 안에서 바꾸기 전과 후의 비교입니다.</p>
+    <ul id="trust-times"></ul>
+  </section>
+
+  <h2>사람별 요약</h2>
+  <div id="person-cards" class="cards"></div>
+
+  <h2>변형 성적표</h2>
+  <section id="variation-report">
+    <p class="empty" id="variation-empty">아직 기록된 변형이 없어요</p>
+  </section>
+
+  <h2>맞대결 (같은 원본·같은 편)</h2>
+  <p id="h2h-record" class="muted"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>원본</th><th>편</th><th>작업실 1</th><th>작업실 2</th><th>판정</th><th>참고</th></tr></thead>
+    <tbody id="h2h-rows"></tbody>
+  </table></div>
+
+  <h2>게시 순 목록</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>작업실</th><th>계정</th><th>편</th><th>게시일</th><th>3일 조회수</th><th>7일 조회수</th><th>지수</th><th>변형</th></tr></thead>
+    <tbody id="upload-rows"></tbody>
+  </table></div>
+
+  <h2>확인 필요</h2>
+  <ul id="attention" class="list"></ul>
+</main>
+<script src="/compare.js"></script>
+</body>
+</html>

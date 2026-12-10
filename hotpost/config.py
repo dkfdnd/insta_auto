@@ -1,16 +1,21 @@
 """설정. 환경변수 또는 config.json 으로 덮어쓸 수 있다.
 
-우선순위: 환경변수 > config.json > 기본값
+우선순위: 환경변수 > 작업실 표식(.hotpost-workroom.json)의 settings > config.json > 기본값
+작업실 표식이 있으면 data_dir 은 언제나 작업실 data 다(hotpost/workroom.py).
 """
 from __future__ import annotations
 
 import json
 import os
 import sys
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, fields
 from pathlib import Path
 
+from .workroom import find_workroom
+
 ROOT = Path(__file__).resolve().parent.parent
+# 작업실 표식에서만 채운다. config.json·환경변수·표식 settings 로는 바꾸지 않는다.
+_WORKROOM_FIELDS = frozenset({"workroom_label", "workroom_model_dir"})
 
 
 def sibling_project(primary: str, alternate: str, marker: str) -> Path:
@@ -44,18 +49,13 @@ class Settings:
     monetization_dm_initial_wait_seconds: int = 120
     monetization_dm_followup_wait_seconds: int = 120
     script_model: str = "gemini-3.6-flash"
-    voicebench_root: Path = field(default_factory=lambda: sibling_project('VoiceBench', 'Voice', 'voicebench/api.py'))
-    voicebench_url: str = "http://127.0.0.1:8765"
-    voicebench_api_key_file: Path = field(default_factory=lambda: sibling_project('VoiceBench', 'Voice', 'voicebench/api.py') / '.runtime' / 'external-api-key.txt')
-    voicebench_timeout: int = 14400
-    voicebench_poll_interval: float = 5.0
     # Legacy config keys are retained for file compatibility, never contacted.
     studio_url: str = "http://127.0.0.1:18765"
     studio_root: Path = ROOT / 'data' / 'writing'
     studio_api_key_file: Path = ROOT / 'data' / 'writing' / 'unused-legacy-key'
     studio_timeout: int = 7200
     acquisition_min_views_per_follower: float = 1.8
-    acquisition_min_views: int = 1000
+    acquisition_min_views: int = 100_000
     acquisition_daily_limit: int = 5
 
     @property
@@ -153,6 +153,10 @@ class Settings:
     # 결과
     top_topics: int = 24
 
+    # 작업실(같은 PC의 두 번째 사람). 표식이 없으면 빈 값이고 기존 동작 그대로다.
+    workroom_label: str = ""
+    workroom_model_dir: str = ""  # shared.models 일 때 저장소 기본 data/models (읽기 공유)
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "hotpost.db"
@@ -192,6 +196,8 @@ class Settings:
 
     @property
     def source_model_dir(self) -> Path:
+        if self.workroom_model_dir:
+            return Path(self.workroom_model_dir)
         return self.data_dir / "models"
 
     @property
@@ -210,10 +216,16 @@ def load_settings(*, create_dirs=True) -> Settings:
         with cfg.open(encoding="utf-8") as f:
             raw = json.load(f)
         for k, v in raw.items():
-            if hasattr(s, k):
+            if hasattr(s, k) and k not in _WORKROOM_FIELDS:
                 cur = getattr(s, k)
                 setattr(s, k, Path(v) if isinstance(cur, Path) else type(cur)(v))
+    room = find_workroom()
+    base_data_dir = s.data_dir
+    if room is not None:
+        _apply_workroom_settings(s, room)
     for k in list(vars(s)):
+        if k in _WORKROOM_FIELDS:
+            continue
         env = os.environ.get("HOTPOST_" + k.upper())
         if env is None and k == "ig_user":
             env = os.environ.get("IG_USER")
@@ -225,9 +237,54 @@ def load_settings(*, create_dirs=True) -> Settings:
                 setattr(s, k, Path(env))
             else:
                 setattr(s, k, type(cur)(env))
+    if room is not None:
+        _bind_workroom(s, room, base_data_dir)
     if create_dirs:
-        for path in (s.data_dir, s.thumbs_dir, s.session_dir, s.source_dir,
-                     s.transcript_dir, s.editing_dir, s.source_browser_profile_dir,
-                     s.source_model_dir, s.source_tessdata_dir):
+        paths = [s.data_dir, s.thumbs_dir, s.session_dir, s.source_dir,
+                 s.transcript_dir, s.editing_dir, s.source_browser_profile_dir]
+        if not s.workroom_model_dir:  # 공유 모델 폴더는 만들거나 바꾸지 않는다
+            paths += [s.source_model_dir, s.source_tessdata_dir]
+        for path in paths:
             path.mkdir(parents=True, exist_ok=True)
     return s
+
+
+def _apply_workroom_settings(s: Settings, room: dict) -> None:
+    """표식 settings 는 수치·불리언·문자열 기준값만 받는다. 경로와 모르는 키는 거절한다."""
+    names = {f.name for f in fields(Settings)} - _WORKROOM_FIELDS
+    for k, v in room["settings"].items():
+        if k not in names:
+            raise RuntimeError(f"작업실 표식 settings 의 '{k}' 는 없는 설정이에요. 이름을 확인해 주세요.")
+        cur = getattr(s, k)
+        if isinstance(cur, Path):
+            raise RuntimeError(f"작업실 표식 settings 에서는 폴더·파일 경로('{k}')를 바꿀 수 없어요.")
+        if isinstance(cur, bool):
+            ok = type(v) is bool
+        elif isinstance(cur, int):
+            ok = type(v) is int
+        elif isinstance(cur, float):
+            ok = type(v) in (int, float)
+        elif isinstance(cur, str):
+            ok = isinstance(v, str)
+        else:
+            ok = False
+        if not ok:
+            raise RuntimeError(f"작업실 표식 settings 의 '{k}' 값 형식이 기본값({type(cur).__name__})과 달라요.")
+        setattr(s, k, type(cur)(v))
+
+
+def _bind_workroom(s: Settings, room: dict, base_data_dir: Path) -> None:
+    data = Path(room["data_dir"]).resolve()
+    env = os.environ.get("HOTPOST_DATA_DIR")
+    if env is not None and Path(env).resolve() != data:
+        raise RuntimeError(f"환경변수 HOTPOST_DATA_DIR({Path(env).resolve()})가 작업실 data 폴더({data})와 달라요. "
+                           "다른 작업실 기록에 쓰지 않도록 멈췄어요. 환경변수를 지우거나 같은 폴더로 맞춰 주세요.")
+    # 저장소 폴더나 기본 data 폴더 안쪽(하위 폴더 포함)에 작업실 기록이 섞이지 않게 한다.
+    for shared in (ROOT.resolve(), Path(base_data_dir).resolve()):
+        if data == shared or shared in data.parents:
+            raise RuntimeError(f"작업실 data 폴더({data})가 공용 폴더({shared}) 안에 있어요. "
+                               "작업실 표식의 data_dir 을 저장소 밖의 작업실 폴더로 정해 주세요.")
+    s.data_dir = data
+    s.workroom_label = room["label"]
+    if room["shared"].get("models"):
+        s.workroom_model_dir = str(Path(base_data_dir) / "models")

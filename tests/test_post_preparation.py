@@ -60,9 +60,41 @@ def test_finished_media_caption_and_cover_belong_to_same_completed_edit(service)
     assert state['scripts'][0]['text'].startswith('아,')
 
 
+def test_legacy_markdown_completion_recovers_only_registry_verified_final(service):
+    from hashlib import sha256
+    from hotpost.reference_registry import SCHEMA_VERSION
+
+    code = 'De2q8byynK3'
+    qa = service.root / 'final-qa.md'
+    video = service.root / 'archive.mp4'
+    cover = service.root / 'archive.png'
+    qa.write_text('Historical final QA', 'utf8')
+    video.write_bytes(b'verified archived video')
+    cover.write_bytes(b'verified cover')
+    hashes = {kind: sha256(path.read_bytes()).hexdigest() for kind, path in [('final', video), ('cover', cover)]}
+    registry = {'schema_version': SCHEMA_VERSION, 'posts': {code: {'production': {
+        'state': 'completed', 'qa_evidence': str(qa), 'final_sha256': hashes['final'], 'run_id': 'archived-run'}}}}
+    (service.root / 'reference-status.json').write_text(json.dumps(registry), 'utf8')
+    manifest = service.root / 'post-preparations' / code / 'independent.json'
+    manifest.parent.mkdir(parents=True)
+    delivery = {'completion_verified': True, 'final': str(video), 'cover': str(cover), 'sha256': hashes,
+                'version': 'archived-file', 'spoken_text': '확정 대본이에요.', 'cover_text': '보관된 표지'}
+    manifest.write_text(json.dumps(delivery), 'utf8')
+
+    result = service.review(code)
+    assert result['media']['final'] == f"/api/post-preparations/{code}/media/final?v={hashes['final']}"
+    assert result['script'] == '확정 대본이에요.'
+
+    video.write_bytes(b'another video')
+    delivery['sha256']['final'] = sha256(video.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(delivery), 'utf8')
+    assert service.review(code)['media']['final'] is None
+
+
 @pytest.mark.parametrize('change', ['valid', 'missing', 'invalid_json', 'invalid_type', 'video_hash', 'cover_hash',
                                    'video_path', 'cover_path', 'disclosure'])
-def test_independent_delivery_receipt_allows_mobile_package_only_for_matching_media(service, change):
+@pytest.mark.parametrize('a_only', [False, True])
+def test_independent_delivery_receipt_allows_mobile_package_only_for_matching_media(service, change, a_only):
     import hashlib
     import shutil
     from hotpost.mobile_reels import ReelJobs
@@ -78,9 +110,11 @@ def test_independent_delivery_receipt_allows_mobile_package_only_for_matching_me
         key: {'path': str(path), 'sha256': sha(path)} for key, path in
         [('video', video), ('cover', cover), ('script', script), ('plan', plan)]}}), encoding='utf8')
     registry = service.root / 'reference-status.json'
-    registry.write_text(json.dumps({'schema_version': SCHEMA_VERSION, 'posts': {'post': {'production': {
-        'state': 'completed', 'run_id': 'completed-run', 'qa_evidence': str(qa),
-        'final_sha256': sha(video)}}}}), encoding='utf8')
+    completed = {'state': 'completed', 'run_id': 'completed-run', 'qa_evidence': str(qa),
+                 'final_sha256': sha(video)}
+    post = ({'production': {'state': 'blocked'}, 'variants': {'A': completed, 'B': {'state': 'blocked'}}}
+            if a_only else {'production': completed})
+    registry.write_text(json.dumps({'schema_version': SCHEMA_VERSION, 'posts': {'post': post}}), encoding='utf8')
     receipt = {'schema_version': 1, 'disclosure': 'upper-right-gray-v1',
                'video': str(video), 'cover': str(cover), 'video_sha256': sha(video), 'cover_sha256': sha(cover)}
     if change in ('video_hash', 'cover_hash'):

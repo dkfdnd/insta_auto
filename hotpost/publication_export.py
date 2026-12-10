@@ -118,7 +118,8 @@ def save_review(service, code, *, topic=None, config=None, now=None, qa_record=N
 
 def _save(service, code, *, topic, config, now, qa_record, review):
     from .post_preparation import shortcode
-    code = shortcode(code)
+    from .reference_variants import split
+    shortcode(split(code)[0] if isinstance(code, str) else code)
     destination, rules = read_rules(config)
     source = service.source(code)
     video, cover = source['media']['final'], source['media']['cover']
@@ -230,28 +231,38 @@ def main():
     review.add_argument('shortcode')
     review.add_argument('--topic')
     review.add_argument('--qa-record', type=Path, required=True)
-    review.add_argument('--video', type=Path, required=True)
-    review.add_argument('--cover', type=Path, required=True)
-    review.add_argument('--run-id', required=True)
-    review.add_argument('--edit-id', required=True)
+    for command, required in ((save, False), (review, True)):
+        command.add_argument('--video', type=Path, required=required)
+        command.add_argument('--cover', type=Path, required=required)
+        command.add_argument('--run-id', required=required)
+        command.add_argument('--edit-id', required=required)
     args = parser.parse_args()
     try:
         if args.command == 'configure':
             print(json.dumps({'destination': str(configure(args.destination, args.config))}, ensure_ascii=False))
-        elif args.command == 'save-review':
+            return
+        candidate = (args.video, args.cover, args.run_id, args.edit_id)
+        from .reference_variants import split
+        variant = split(args.shortcode)[1]
+        if any(candidate):
+            if not all(candidate):
+                raise ValueError('영상·썸네일·run ID·edit ID를 모두 지정하세요.')
+            if args.command == 'save' and not variant:
+                raise ValueError('개별 편의 직접 저장에는 SHORTCODE.A/B/C를 지정하세요.')
             from types import SimpleNamespace
             service = SimpleNamespace(source=lambda code: {
                 'run_id': args.run_id, 'edit_id': args.edit_id,
                 'media': {'final': args.video.resolve(), 'cover': args.cover.resolve()}})
-            result = save_review(service, args.shortcode, topic=args.topic, config=args.config,
-                                 qa_record=args.qa_record)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
+            if variant:
+                raise ValueError('개별 편을 저장하려면 영상·썸네일·run ID·edit ID를 모두 지정하세요.')
             from .config import load_settings
             from .post_preparation import PostPreparation
-            result = save_current(PostPreparation(load_settings()), args.shortcode, topic=args.topic,
-                                  config=args.config, qa_record=args.qa_record)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            service = PostPreparation(load_settings())
+        save_video = save_review if args.command == 'save-review' else save_current
+        result = save_video(service, args.shortcode, topic=args.topic, config=args.config,
+                            qa_record=args.qa_record)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, str(error) + '\n')
 

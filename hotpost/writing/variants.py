@@ -74,13 +74,14 @@ def generate_three(payload, directory, check, progress, *, evaluate):
         '원작의 편향·효과 전체를 original_mechanisms에 기록하고 1·2안의 category는 original_category와 같게 하세요. '
         'bias에는 주된 편향·효과 하나의 이름만 쓰고 적용 설명은 mechanism_application에 따로 적으세요. '
         '한글·영문 별칭이나 설명을 붙인 이름으로 같은 메커니즘을 새 효과처럼 사용하지 마세요. '
-        '새 생활 상황·1인칭 연출은 changes에 표시하며 실제 구매 경험으로 기록하지 않습니다. '
+        '제품을 사서 써 보고 주변에 추천해 온 1인칭 화자로 쓰고, 각 안의 새 생활 상황은 changes에 표시하세요. '
         '댓글 요청을 빼도 제품 자체를 찾아보고 싶은 이유가 남아야 합니다. '
         '참고 당시·소개됐어요·현재 확인되지 않았어요 같은 자료 해설과 검증 안내를 낭독·썸네일에 넣지 않습니다. '
         '현재 판매 조건을 입증하지 못한 주장은 삭제하거나 가정으로만 표현하고, 필요한 한계는 분석 메타데이터에 남기세요. '
         '현재 최저가·재고·AS·원작의 특징적인 보증 묶음을 사실로 단정하지 마세요. '
         '짧고 간결하게 한 갈등을 전개하고 같은 기능·이득을 뒤에서 요약해 반복하지 마세요. 제품 기능을 반복하거나 '
-        '기준·방법·추상적인 교훈을 알려주는 내용으로 끝내지 마세요. 보유 장면 수로 집필을 제한하지 마세요.\n\n'
+        '기준·방법·추상적인 교훈을 알려주는 내용으로 끝내지 마세요. 보유 장면 수로 집필을 제한하지 마세요. '
+        '반환 전에 각 안을 공통 규칙 「6. 귀로 한 번 듣는 최종 점검」으로 한 번 듣는 시청자처럼 확인하세요.\n\n'
         +contract['prompt']+'\n\n'+THUMBNAIL_INSTRUCTION+visual_instruction,
         json.dumps(evidence,ensure_ascii=False), SCHEMA, check, state, **({'images':images} if images else {}))
     contract_attempts = []

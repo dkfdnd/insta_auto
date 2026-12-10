@@ -5,6 +5,7 @@
   const fmt = (value) => Number(value || 0).toLocaleString('ko-KR');
   const date = (timestamp) => timestamp ? new Date(timestamp * 1000).toLocaleDateString('ko-KR') : '수집 전';
   let accounts = [];
+  const readOnly = window.HOTPOST_SHARED_READ_ONLY === true;
   const report=window.HOTPOST_REPORT||{};
   const summaries=new Map((report.accounts||[]).map(a=>[a.username,a]));
 
@@ -46,7 +47,7 @@
         <span>연속 수집 실패 <b>${account.consecutive_failures || 0}회</b></span></div>
       <div class="account-performance">${summary?`<span>평소 조회수 <b>${fmt(summary.median_views)}</b></span><span>평소 좋아요 <b>${fmt(summary.median_likes)}</b></span><span>평소 댓글 <b>${fmt(summary.median_comments)}</b></span><span>릴스 비중 <b>${Math.round(summary.reel_share*100)}%</b></span><span>7일 핫 <b>${summary.hot_7d}개</b></span><span>최근 ${report.settings?.recent_days||30}일 핫 <b>${summary.hot_recent} / ${summary.posts_recent}개</b></span>`:'<span class="hint">분석 결과 없음 · 수집 후 성과가 표시됩니다.</span>'}<a href="/?account=${encodeURIComponent(account.username)}">이 계정 게시물 보기 →</a></div>
       ${candidates.length?`<details class="account-candidates"><summary>팔로워 대비 조회수 · 제작 후보 ${candidates.length}개</summary><p class="hint">참고 후보입니다. 자동 제작 선정과는 별개입니다.</p><div class="chips">${candidates.map(p=>`<a class="chip" href="/?post=${encodeURIComponent(p.shortcode)}">${esc(p.shortcode)} · 팔로워 대비 ${Number(p.views_per_follower).toFixed(2)}배 · 조회 ${fmt(p.views)}</a>`).join('')}</div></details>`:''}
-      <button class="btn account-delete" data-delete="${esc(account.username)}">삭제</button>
+      ${readOnly ? '' : `<button class="btn account-delete" data-delete="${esc(account.username)}">삭제</button>`}
     </article>`;}).join('');
   }
 
@@ -57,29 +58,6 @@
       if (!response.ok) throw new Error(data.error || '계정 목록을 가져오지 못했습니다.');
       accounts = data.accounts || []; render();
     } catch (error) { list.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
-  }
-
-  async function loadCollectionStatus() {
-    try {
-      const response = await fetch('/api/collection-status'); const data = await response.json();
-      if (!response.ok) throw new Error(data.error || '수집 상태 확인 실패');
-      const schedule = data.schedule || {}, collection = data.collection || {}, last = collection.last_run;
-      $('#schedule-state').textContent = schedule.installed && schedule.loaded
-        ? `매일 ${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}` :
-        schedule.installed ? '자동 수집 로드 실패' : '자동 수집 미등록';
-      $('#last-collection').textContent = collection.state === 'running' ? '수집 실행 중' : last ?
-        `${new Date(last.finished_at * 1000).toLocaleString('ko-KR')} · ${collection.state === 'blocked' ? '중단: ' + last.stop_reason : collection.state === 'success' ? '성공' : collection.state === 'partial_failure' ? '부분 실패' : '전체 실패'} · 성공 ${last.accounts_ok} / 실패 ${last.accounts_failed} / 건너뜀 ${last.accounts_skipped || 0}` : '실행 기록 없음';
-      $('#last-collection-success').textContent = collection.last_success_at
-        ? new Date(collection.last_success_at * 1000).toLocaleString('ko-KR') : '성공 기록 없음';
-      $('#next-collection').textContent = schedule.missed_today ? '오늘 7시 수집 누락' : schedule.next_run_at
-        ? new Date(schedule.next_run_at * 1000).toLocaleString('ko-KR') : '예정 없음';
-      $('#last-post-update').textContent = collection.newest_post_update
-        ? new Date(collection.newest_post_update * 1000).toLocaleString('ko-KR') : '갱신 기록 없음';
-      const tracking = data.hot_tracking || {};
-      $('#hot-tracking').textContent = `진행 중 ${tracking.active || 0}개 · 누적 ${tracking.total || 0}개`;
-    } catch (error) {
-      $('#schedule-state').textContent = error.message;
-    }
   }
 
   const bytes = (value) => value >= 1024 ** 3 ? (value / 1024 ** 3).toFixed(2) + 'GB' :
@@ -99,7 +77,7 @@
       const badge=$('#notification-count');badge.textContent=data.unseen>99?'99+':data.unseen;badge.hidden=!data.unseen;
       $('#notification-toggle').setAttribute('aria-label',`알림함 · 읽지 않은 알림 ${data.unseen}개`);
       $('#notification-list').innerHTML=data.notifications.length?data.notifications.map(item=>
-        `<article class="notification-item ${item.seen_at?'read':'unread'}"><div class="notification-item-head"><strong>${item.seen_at?'읽은 알림':'새 알림'}</strong><time>${date(item.created_at)}</time></div><p>${esc(item.message)}</p>${item.seen_at?'':`<button class="btn ghost" data-seen="${item.id}">읽음으로 표시</button>`}</article>`).join(''):'<p class="notification-empty">알림이 없습니다.</p>';
+        `<article class="notification-item ${item.seen_at?'read':'unread'}"><div class="notification-item-head"><strong>${item.seen_at?'읽은 알림':'새 알림'}</strong><time>${date(item.created_at)}</time></div><p>${esc(item.message)}</p>${item.seen_at || readOnly ? '' : `<button class="btn ghost" data-seen="${item.id}">읽음으로 표시</button>`}</article>`).join(''):'<p class="notification-empty">알림이 없습니다.</p>';
     }catch(e){$('#notification-status').textContent=e.message;}
   }
   $('#notification-list').onclick=async e=>{
@@ -186,16 +164,13 @@
     } catch (error) { message(error.message, true); button.disabled = false; }
   });
   $('#account-refresh').addEventListener('click', loadAccounts);
-  function openHelp(){
-    const target=document.getElementById(location.hash.slice(1));
-    if(!target)return;const details=target.closest('details');if(details)details.open=true;
-    requestAnimationFrame(()=>target.scrollIntoView({block:'start'}));
+  loadAccounts(); loadNotifications();
+  if (readOnly) {
+    $('.accounts-page > .hint').textContent = '공유 화면 · 계정 변경과 저장 공간 관리는 설치한 PC에서 할 수 있어요.';
+    $('.account-add-panel').hidden = true;
+    $('#notification-clear').hidden = true;
+    document.querySelectorAll('.maintenance').forEach(panel => { panel.hidden = true; });
+  } else {
+    loadJobs(); loadDisk();
   }
-  window.addEventListener('hashchange',openHelp);openHelp();
-  document.querySelectorAll('[data-copy-command]').forEach(button=>button.onclick=async()=>{
-    const command=button.parentElement.querySelector('code').textContent;
-    try{await navigator.clipboard.writeText(command);$('#help-copy-status').textContent='명령을 복사했습니다. 서버 PC의 터미널에 붙여넣어 실행하세요.';}
-    catch(_){$('#help-copy-status').textContent='복사 권한이 없습니다. 위 명령을 직접 선택해 복사하세요.';}
-  });
-  loadAccounts(); loadCollectionStatus(); loadNotifications(); loadJobs(); loadDisk();
 })();

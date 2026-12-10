@@ -18,7 +18,14 @@ from PIL import Image, ImageFont
 from .final_qa import digest
 from .post_media_rules import DISCLOSURE_VERSION, disclosure_layer
 
-STYLE_VERSION = 'kcc-cover100-body80-20261025-v1'
+STYLE_VERSION = 'pop-cover100-body80-20261109-v1'
+COVER_FONT_FAMILY = 'ONE Mobile POP'
+COVER_FONT_TITLE = '원모바일 POP'
+# 2026-11-09 user blind design comparison: ONE Mobile POP, white + yellow,
+# near full width, thick black outline, no tilt. Shadow blur stays 100%.
+COVER_STYLE = {'font_sizes': [190, 250], 'line_width': 960, 'center': [540, 600],
+               'line_gap': 240, 'rotation': 0.0, 'italic_shear': 0.0,
+               'colors': ['#ffffff', '#ffe600'], 'outline': 16}
 
 
 def checked_font(path, text, *, family=None):
@@ -39,14 +46,15 @@ def apply_current_style(plan, font_path):
     """Return a copy; apply only to a new plan or an explicitly requested restyle."""
     result = copy.deepcopy(plan)
     spec = result['cover_spec']
-    path, name = checked_font(font_path, ''.join(spec['lines']), family='KCC-Ganpan')
-    # Keep the existing typography geometry, outline, alpha and narration clock.
+    path, name = checked_font(font_path, ''.join(spec['lines']), family=COVER_FONT_FAMILY)
+    # Apply the current cover typography; keep shadow alpha/angle and the narration clock.
+    spec['style'].update(copy.deepcopy(COVER_STYLE))
     spec['style']['shadow_effect']['blur'] = 1.0
     result['caption_style']['shadow_effect']['blur'] = .8
     result['caption_style']['version'] = STYLE_VERSION
     result['cover_font_style'] = {
         'font_path': str(path), 'font_family': name[0], 'font_face': name[1],
-        'font_title': 'KCC간판체', 'requested_font': 'KCC간판체',
+        'font_title': COVER_FONT_TITLE, 'requested_font': COVER_FONT_TITLE,
         'font_weight': result.get('cover_font_style', {}).get('font_weight', 700),
         'font_resource_id': '', 'font_status': 'available',
     }

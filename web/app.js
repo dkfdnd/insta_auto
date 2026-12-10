@@ -5,6 +5,7 @@
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   let R = window.HOTPOST_REPORT;
   const dailyRanking = () => R?.ranking_mode === 'views_per_follower_72h';
+  const publicationPeriods = {24:'24시간',72:'3일',168:'7일'};
   async function loadCollectionHealth() {
     const el=$('#collection-health');if(!el)return;
     try{
@@ -15,7 +16,7 @@
     }catch(_){
       window.CollectionNotifications.update({title:'수집 상태를 확인하지 못했습니다.',tone:'warning',
         solution:'서버 연결을 확인하고 상태를 다시 조회하세요. 계속 실패하면 서버 실행 상태를 확인하세요.',
-        actions:[{label:'상태 다시 확인',run:loadCollectionHealth},{label:'서버 확인 방법',href:'accounts.html#help-server'}]});
+        actions:[{label:'상태 다시 확인',run:loadCollectionHealth},{label:'수집 상태 확인',href:'accounts.html#collection-health'}]});
     }
   }
   loadCollectionHealth();
@@ -66,29 +67,48 @@
   // ---------- 판정 기준 ----------
   let acctMap = Object.fromEntries((R.accounts || []).map((account) => [account.username, account]));
   let POSTS=[];
-  function recompute(){POSTS=R.posts.slice();}
+  function recompute(){
+    POSTS=R.posts.filter(isVideo);
+    if(!dailyRanking())return;
+    if(state.publication_period===24){
+      const end=R.collection_started_at||R.generated_at;
+      POSTS=POSTS.filter(post=>post.taken_at>=end-24*3600&&post.taken_at<=end);
+    }
+    if(state.publication_period===168){
+      POSTS=POSTS.concat(R.history_posts||[])
+        .filter(post=>isVideo(post)&&post.eligible)
+        .sort((a,b)=>b.rank_score-a.rank_score||b.views-a.views||b.taken_at-a.taken_at||a.shortcode.localeCompare(b.shortcode))
+        .map((post,index)=>({...post,rank:index+1}));
+    }
+  }
   // ---------- 헤더 / 배너 ----------
   function renderReportMetadata(){
-  $('#meta').textContent = `${R.generated_at_kst} 기준 · 판정 v${R.criteria.version} · ${R.summary.accounts}개 계정 · 최근 ${R.settings.recent_days}일 게시물 ${R.posts.length}개 분석`;
+  $('#meta').textContent = `${R.generated_at_kst} 기준 · 판정 v${R.criteria.version} · ${R.summary.accounts}개 계정 · 최근 ${R.settings.recent_days}일 영상 ${R.posts.filter(isVideo).length}개 분석`;
   const sb = $('#source-badge'); sb.classList.remove('sample','live');
   if (R.is_sample) { sb.textContent = '샘플 데이터'; sb.classList.add('sample'); }
   else { sb.textContent = { instaloader: '실데이터 · 세션 수집', web: '실데이터 · 웹 수집', dump: '실데이터 · 브라우저 덤프' }[R.source] || '실데이터'; sb.classList.add('live'); }
   if(R.is_sample)window.HotpostNotices.show($('#banner'),{title:'샘플 게시물이 표시되고 있습니다.',tone:'info',
     solution:'전용 Instagram 로그인 상태를 확인한 뒤 수집을 실행하면 실제 게시물로 바뀝니다.',
-    actions:[{label:'실제 데이터 수집 방법',href:'accounts.html#help-collect'}]});
+    actions:[{label:'수집 상태 확인',href:'accounts.html#collection-health'}]});
   }
   renderReportMetadata();
 
   // ---------- 상태 ----------
   let saved;
   try {saved=await window.HotpostDisplay.load();} catch(e){saved={...window.HotpostDisplay.defaults};window.HotpostNotices.show($('#banner'),{title:'저장된 화면 설정을 불러오지 못해 기본 조건을 표시합니다.',tone:'warning',solution:'설정 페이지에서 서버 연결과 저장된 조건을 확인한 뒤 다시 열어 주세요.',actions:[{label:'설정 확인',href:'settings.html'}]});}
-  const state={...saved,q:'',topic:null,production:'all'};
+  const state={publication_period:72,...saved,kind:'video',q:'',topic:null,production:'all'};
   if(dailyRanking())Object.assign(state,{sort:'rank',assessment:'all',detection:'all',period:72});
   const linkedAccount=new URLSearchParams(location.search).get('account');if(linkedAccount)state.account=linkedAccount;
   function currentSettings(){
     const c=R.criteria.values;
     if(dailyRanking()) {
-      $('#current-settings').innerHTML=`<p>최근 72시간 게시물 · 팔로워 대비 조회수순</p><p>조회수 ${fmt(c.minViews)} 이상 · 팔로워 대비 ${esc(c.t1)}배 이상</p><p>표시 게시물 <strong id="result-count">0</strong>개</p><p id="result-context" hidden></p>`;
+      const expanded=$('#current-settings details')?.open;
+      const period=publicationPeriods[state.publication_period];
+      $('#current-settings').innerHTML=`<div class="discovery-summary-head"><span>현재 보기</span><a href="settings.html">보기 설정</a></div>
+        <div class="discovery-numbers"><div class="discovery-count"><span class="summary-label">표시 게시물</span><div><strong id="result-count" aria-live="polite">0</strong><span>개</span></div></div><div class="discovery-period"><span class="summary-label">게시 시각 · 최근</span><div><strong>${period}</strong></div></div></div>
+        <div class="discovery-badges"><span>팔로워 대비 조회수순</span>${state.publication_period===168?`<span>${Array.isArray(R.history_posts)?'이전 수집 결과 포함':'이전 수집 결과를 불러오지 못했어요'}</span>`:''}</div>
+        <p id="result-context" class="result-context" hidden></p>
+        <details class="discovery-conditions" ${expanded?'open':''}><summary>세부 조건</summary><div class="condition-tags"><span>조회수 ${fmt(c.minViews)} 이상</span><span>팔로워 대비 ${esc(c.t1)}배 이상</span></div></details>`;
       return;
     }
     const icon=name=>`<svg viewBox="0 0 24 24" aria-hidden="true">${({filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',calendar:'<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 11h16"/>',sort:'<path d="M7 4v16m-4-4 4 4 4-4M14 5h7m-7 5h5m-5 5h3"/>',video:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 8 6 4-6 4Z"/>',settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>'})[name]}</svg>`;
@@ -131,8 +151,9 @@
   // ---------- 통계 ----------
   function renderStats() {
     if(dailyRanking()) {
-      const eligible=POSTS.filter(p=>p.eligible);
-      $('#stats').innerHTML=[['기준 통과',eligible.length],['확인한 게시물',POSTS.length],['확인한 계정',R.accounts.length]]
+      const videos=R.posts.filter(isVideo);
+      const eligible=videos.filter(p=>p.eligible);
+      $('#stats').innerHTML=[['기준 통과',eligible.length],['확인한 영상',videos.length],['확인한 계정',R.accounts.length]]
         .map(([label,value])=>`<div class="stat"><div class="k">${label}</div><div class="v">${value}<small>개</small></div></div>`).join('');
       return;
     }
@@ -177,12 +198,12 @@
     return window.AgentStatus.markup(agentState(code));
   }
   function agentState(code) {
-    if(dailyRanking())return window.AgentStatus.referenceModel(R.posts.find(p=>p.shortcode===code)?.production);
+    if(dailyRanking())return window.AgentStatus.referenceModel(POSTS.find(p=>p.shortcode===code)?.production);
     return window.AgentStatus.model(studioByCode.get(code),{legacy:productionByCode.get(code),loaded:studioLoaded,online:studioOnline&&(!studioSyncedAt||Date.now()-studioSyncedAt<15000)});
   }
   function productionState(code) {
     if(dailyRanking()) {
-      const production=R.posts.find(p=>p.shortcode===code)?.production||{};
+      const production=POSTS.find(p=>p.shortcode===code)?.production||{};
       if(production.state==='completed'&&!production.completed_video_ready)
         return {state:'attention',label:'완성본 확인 필요',action:'상태 확인'};
       const states={completed:{state:'completed',label:'완성',action:'완성 영상 보기'},
@@ -190,6 +211,8 @@
         in_progress:{state:'working',label:'제작 중',action:'진행 확인'},
         paused:{state:'attention',label:'중지',action:'상태 확인'},
         blocked:{state:'attention',label:'보류',action:'상태 확인'},
+        discarded:{state:'idle',label:'폐기',action:'상세 보기'},
+        not_selected:{state:'idle',label:'선택 안 함',action:'상세 보기'},
         unknown:{state:'attention',label:'제작 이력 미확인',action:'상태 확인'}};
       return states[production.state]||states.unknown;
     }
@@ -279,9 +302,13 @@
   function metric(label, val, ratio, na, display) {
     return `<div class="m ${na ? 'na' : ''}"><div class="k">${label}</div><div class="v">${na ? '–' : display ? esc(display) : fmt(val)}</div><div class="r ${ratioCls(ratio)}">${na ? '' : ratioTxt(ratio) + (ratio != null ? ' 평소 대비' : '')}</div></div>`;
   }
+  function referenceThumbnail(p) {
+    const cached = `thumbs/${encodeURIComponent(p.shortcode)}.jpg`;
+    const thumbUrl = p.thumb || cached;
+    return `<img loading="lazy" src="${esc(thumbUrl)}" data-fallback="${thumbUrl !== cached ? esc(cached) : ''}" alt="" onerror="if(this.dataset.fallback){const cached=this.dataset.fallback;delete this.dataset.fallback;this.src=cached;}else{this.hidden=true;this.nextElementSibling.hidden=false;}"><div class="ph" hidden>${isVideo(p) ? '🎬' : '🖼'}</div>`;
+  }
   function card(p, i) {
-    const thumbUrl=p.thumb||`thumbs/${encodeURIComponent(p.shortcode)}.jpg`;
-    const thumb = `<img loading="lazy" src="${esc(thumbUrl)}" alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><div class="ph" hidden>${isVideo(p) ? '🎬' : '🖼'}</div>`;
+    const thumb = referenceThumbnail(p);
     const status = productionState(p.shortcode);
     return `<article class="card" data-code="${esc(p.shortcode)}" ${isVideo(p) ? `data-production-state="${status.state}" data-agent-live="${agentState(p.shortcode).live}"` : ''}>
       <div class="thumb">${thumb}
@@ -291,6 +318,7 @@
       </div>
       <div class="body">
         <div class="who"><span class="avatar">${initials(p.username)}</span><span class="name">@${esc(p.username)}</span><span class="time" title="업로드 ${dateStr(p.taken_at)}">업로드 ${ago(Math.max(0,Date.now()/1000-p.taken_at)/3600)}</span></div>
+        ${p.historical?`<small class="hint">이전 수집 · ${dateStr(p.evaluated_at)} 관측</small>`:''}
         <div class="metrics benchmark-metrics">
           ${isVideo(p) ? metric('조회수', p.views, dailyRanking()?null:p.ratios.views, p.views == null, dailyRanking()&&p.metric_status?.views==='approximate'?p.views_display:null) : metric('좋아요', p.likes, p.ratios.likes, false)}
         </div>
@@ -309,7 +337,7 @@
     current = visiblePosts(base);
     $('#cards').innerHTML = current.map(card).join('');
     const emp = $('#empty'); emp.hidden = current.length > 0;
-    if (!current.length) emp.textContent = dailyRanking() ? '최근 72시간 게시물 중 현재 조건을 통과한 게시물이 없습니다.' : state.detection === 'today' ? '오늘 새로 발견한 게시물 중 현재 조건에 맞는 게시물이 없습니다. 오늘은 한국 시간 00시부터입니다.' : '선택한 기간에 새로 발견한 게시물 중 현재 조건에 맞는 게시물이 없습니다. 설정에서 발견 기간이나 다른 조건을 확인하세요.';
+    if (!current.length) emp.textContent = dailyRanking() ? '선택한 게시 기간에 현재 조건을 통과한 게시물이 없습니다.' : state.detection === 'today' ? '오늘 새로 발견한 게시물 중 현재 조건에 맞는 게시물이 없습니다. 오늘은 한국 시간 00시부터입니다.' : '선택한 기간에 새로 발견한 게시물 중 현재 조건에 맞는 게시물이 없습니다. 설정에서 발견 기간이나 다른 조건을 확인하세요.';
     if(!current.length&&state.production!=='all')emp.textContent=!studioLoaded?'영상 제작 상태를 확인하고 있어요…':
       state.production==='completed'?'현재 조건에 맞는 완성 영상이 없습니다.':'현재 조건에 맞는 제작 중 영상이 없습니다.';
     $('#result-count').textContent = current.length;
@@ -379,7 +407,7 @@
     const a = acctMap[p.username] || {};
     $('#modal-body').innerHTML = `<div class="detail production-detail"><div class="detail-body">
       <div class="benchmark-header">
-      <div class="thumb">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : `<div class="ph">${isVideo(p) ? '🎬' : '🖼'}</div>`}</div>
+      <div class="thumb">${referenceThumbnail(p)}</div>
       <div class="benchmark-summary">
         <span class="hint">벤치마크 원본 · ${kindTxt(p.kind)}</span>
         <h3>${p.tier ? '🔥 터진 ' : ''}${isVideo(p) ? '영상' : '게시물'}</h3>
@@ -415,7 +443,8 @@
   const reportRefresh=window.HotpostReportRefresh.create({
     initial:R,
     fetchReport:async()=>{
-      const response=await fetch('/api/report',{cache:'no-store'});
+      const history=dailyRanking()&&state.publication_period===168;
+      const response=await fetch(history?'/api/report?history=7d':'/api/report',{cache:'no-store'});
       if(!response.ok)throw new Error('수집 결과 조회 실패');
       return response.json();
     },
@@ -427,17 +456,17 @@
     }
   });
   async function refreshDashboard(refreshSettings=false){
-    const updates=[reportRefresh.refresh()];
-    if(refreshSettings)updates.push(window.HotpostDisplay.load().then(fresh=>{
-      Object.assign(state,fresh);if(linkedAccount)state.account=linkedAccount;
-    }));
+    if(refreshSettings)await window.HotpostDisplay.load().then(fresh=>{
+      Object.assign(state,fresh,{kind:'video'});if(linkedAccount)state.account=linkedAccount;
+    }).catch(()=>{});
     // Failed fetches preserve the last verified report. Calendar filters still advance.
-    await Promise.allSettled(updates);
+    await reportRefresh.refresh().catch(()=>{});
     currentSettings();renderAll();
   }
   window.addEventListener('focus',()=>refreshDashboard(true));
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDashboard(true);});
-  renderAll();
+  if(dailyRanking()&&state.publication_period===168)await refreshDashboard();
+  else renderAll();
   const linkedPost = new URLSearchParams(location.search).get('post');
   if (linkedPost) openDetail(POSTS.find(p=>p.shortcode===linkedPost));
   // Calendar and rolling discovery windows both advance while this page stays open.

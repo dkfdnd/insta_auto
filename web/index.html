@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>오늘의 터진 게시물</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=20261023-production-filter">
+<link rel="stylesheet" href="style.css?v=20261120-post-formats">
 </head>
 <body>
 <header class="top">
@@ -24,6 +24,8 @@
         </section>
       </div>
       <span class="badge" id="source-badge"></span>
+      <a class="btn ghost" href="workflow.html">워크플로우</a>
+      <a class="btn ghost" href="completed.html">릴스 완성기록</a>
       <a class="btn ghost" href="accounts.html">👥 레퍼런스 계정</a>
       <a class="btn ghost" href="setup.html">내 계정 연결</a>
       <a class="btn ghost" href="settings.html">설정</a>
@@ -32,6 +34,10 @@
   </div>
 </header>
 
+<nav class="wrap post-format-nav" aria-label="게시물 형식">
+  <a class="btn ghost" href="/" aria-current="page">릴스</a>
+  <a class="btn ghost" href="carousels.html">캐러셀</a>
+</nav>
 <main class="wrap" id="app">
   <div id="banner" class="banner" hidden></div>
 
@@ -54,7 +60,7 @@
       <button type="button" data-production-filter="working" aria-pressed="false">제작 중</button>
     </div>
     <div class="section-head listing-heading">
-      <h2>터진 게시물</h2>
+      <h2>터진 릴스</h2>
       <div class="compact-search"><button class="icon-button" id="search-toggle" aria-label="검색창 열기" aria-expanded="false" aria-controls="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button><div id="search-box" hidden><input id="q" type="search" aria-label="게시물 검색" placeholder="캡션·해시태그 검색"></div></div></div>
     <div class="grid" id="cards"></div>
     <div class="empty" id="empty" hidden></div>
@@ -82,15 +88,15 @@
 <script src="studio/source-view.js?v=detail-refresh-20261008-final-2"></script>
 <script src="production-flow.js?v=studio-audit-20261018-2"></script>
 <script src="display-settings.js?v=discovery-20261005"></script>
-<script src="notices.js?v=2-collection-bell"></script>
+<script src="notices.js?v=20261103-remove-help"></script>
 <script src="collection-notifications.js?v=1"></script>
 <script src="post-result.js?v=available-actions-20261013-1"></script>
 <script src="discovery/model.js?v=daily-72h-20261026"></script>
-<script src="discovery/report-refresh.js?v=modules-20261006"></script>
+<script src="discovery/report-refresh.js?v=publication-period"></script>
 <script src="agent-status.js?v=20261026-card-restore-1"></script>
-<link rel="stylesheet" href="post-preparation.css?v=20261027-product-link-open">
-<script src="post-preparation.js?v=20261027-product-link-open"></script>
-<script src="app.js?v=20261026-card-restore-1"></script>
+<link rel="stylesheet" href="post-preparation.css?v=20261126-compare-preview">
+<script src="post-preparation.js?v=reference-link"></script>
+<script src="app.js?v=20261120-reels"></script>
 <link rel="stylesheet" href="studio-status.css?v=status-20261005">
 <link rel="stylesheet" href="studio-activity.css?v=activity-20261005">
 <link rel="stylesheet" href="studio-detail.css?v=detail-refresh-20261008-final-2">

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Hotpost 릴스 제작 지침과 단계별 검토 기준">
+  <title>워크플로우 · Hotpost</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="workflow.css?v=beginner-guide">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a href="index.html" class="workflow-brand">Hotpost</a>
+      <nav class="top-right main-navigation" aria-label="주요 메뉴">
+        <a class="btn ghost" href="index.html">릴스 목록</a>
+        <a class="btn ghost" href="completed.html">릴스 완성기록</a>
+        <a class="btn ghost" href="workflow.html" aria-current="page">워크플로우</a>
+        <button class="btn ghost" id="theme-toggle" type="button" aria-label="테마 전환">🌙</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap workflow">
+    <section class="review-intro" aria-labelledby="review-title">
+      <div>
+        <h1 id="review-title">릴스 제작 워크플로우</h1>
+        <p>첫 릴스를 만드는 법과 Hotpost의 하루를 살펴보세요. 원본의 첫 장면을 읽는 법부터 대본, 편집, 게시 후 성과 확인까지 이어집니다.</p>
+      </div>
+      <label class="review-search">
+        <span>규칙 검색</span>
+        <input type="search" id="review-query" placeholder="첫 문장, 2안, 자막 위치, 광고" autocomplete="off">
+      </label>
+    </section>
+
+    <nav class="review-stages" id="review-stages" aria-label="제작 단계"></nav>
+    <noscript><p>제작 단계와 검토 항목을 표시하려면 JavaScript가 필요합니다.</p></noscript>
+    <section id="review-panel" aria-labelledby="stage-title"></section>
+  </main>
+
+  <template id="workflow-overview">
+    <div class="review-stage-head">
+      <div><h2 id="stage-title">첫 릴스, 이렇게 배워보세요</h2><p>확장형 식탁을 예로, 시청자가 왜 멈추고 다음 장면까지 보는지 확인해 보세요.</p></div>
+    </div>
+    <section class="workflow-practice" aria-label="확장형 식탁으로 배우는 첫 릴스">
+      <div class="practice-question">
+        <h3>첫 1초에 어떤 장면을 넣을까요?</h3>
+        <p>“작은 식탁 끝에서 손님 자리가 나왔어요!”라는 첫 문장에 어울리는 장면을 골라보세요.</p>
+        <ul class="practice-options"><li>차려 놓은 음식 클로즈업</li><li>손을 대자 식탁 상판이 움직이는 장면</li></ul>
+        <details><summary>장면과 선택 이유 보기</summary><p>작은 식탁의 <strong>상판이 들리는 장면</strong>을 먼저 보여줘요. 화면을 보는 순간 ‘어떻게 자리가 늘어나지?’라는 질문이 생깁니다. 이어서 상판을 끝까지 펴고, 같은 각도에서 접시를 더 놓는 장면으로 답해요.</p></details>
+        <button class="btn" type="button" data-stage="script">첫 문장부터 이야기 써보기 →</button>
+      </div>
+      <ol class="practice-beats" aria-label="시청자가 보는 순서">
+        <li><strong>멈춘다</strong><span>첫 문장과 화면의 움직임으로 궁금해져요.</span></li>
+        <li><strong>이해한다</strong><span>쓰는 방법과 쓰기 전후의 차이를 봐요.</span></li>
+        <li><strong>공감한다</strong><span>손님이 실제로 어떻게 반응했는지 들어요.</span></li>
+      </ol>
+    </section>
+    <section class="workflow-operations" aria-labelledby="operations-title">
+      <div class="workflow-section-heading"><h3 id="operations-title">Hotpost는 이렇게 운영돼요</h3><p>매일 후보와 성과를 확인하고, 제작과 게시는 각각 요청을 받은 뒤 진행해요.</p></div>
+      <div class="overview-operations">
+        <article><h4><span>07:00 KST</span> 후보 보고와 성과 갱신</h4><p>먼저 세 계정의 게시 성과를 확인해요. 이어 최근 72시간 원본 중 팔로워 수에 비해 많이 본 릴스를 찾고, 실제 상품을 확인해 1·2안과 3안 후보를 따로 알려드려요.</p><button type="button" data-stage="daily" data-section="selection">오전 루틴 기준 보기 →</button></article>
+        <article><h4><span>09:00–23:00 KST</span> 쿠키 작업</h4><p>세 운영 계정이 Instagram 추천 피드에서 게시물을 보고 반응하는 계정 관리 루틴이에요. 계정마다 하루 다섯 구간에 한 번씩 진행해요.</p><button type="button" data-stage="daily" data-section="cookies">쿠키 일정과 보류 기준 보기 →</button></article>
+      </div>
+    </section>
+    <section class="overview-production" aria-label="사용자가 선택한 영상의 제작 흐름">
+      <h3>사용자가 원본과 제작안을 고르면 한 편씩 진행</h3>
+      <ol>
+        <li><button type="button" data-stage="source"><strong>원본 분석·장면 찾기</strong><span>참고할 원본 릴스를 보고 제품의 매력과 실제 보여줄 장면을 찾습니다.</span><small>기록 · 원본 분석과 사용 구간</small></button></li>
+        <li><button type="button" data-stage="script"><strong>후킹·대본</strong><span>첫 1초에 궁금증을 열고 제품의 실제 변화로 답합니다.</span><small>결과 · 선택 원고와 집필 판단</small></button></li>
+        <li><button type="button" data-stage="audio"><strong>음성·자막</strong><span>선택 원고를 낭독하고 자막을 실제 말하는 시점에 맞춥니다.</span><small>결과 · 음성 WAV와 자막</small></button></li>
+        <li><button type="button" data-stage="edit"><strong>편집·검수</strong><span>표지, 첫 3초, 제품 시연과 음성·자막이 이어지는지 봅니다.</span><small>결과 · 검수한 최종 MP4와 표지</small></button></li>
+        <li><button type="button" data-stage="publish"><strong>게시·업로드</strong><span>승인한 영상과 계정을 확인하고, 상품 링크 준비부터 게시와 본인 댓글 고정까지 확인합니다.</span><small>기록 · 게시 확인과 계정별 공개 성과</small></button></li>
+      </ol>
+    </section>
+    <div class="overview-review"><p>확장형 식탁 카드의 <strong>후킹·이야기 · 체크리스트</strong>를 열어 보세요. 원본과 완성본의 시간을 눌러 비교하고, 적용한 규칙을 영상별로 체크할 수 있어요.</p><a class="btn ghost" href="completed.html?q=DfwVFPRyxT7">식탁 영상으로 실습하기 →</a></div>
+  </template>
+
+  <template id="workflow-story">
+    <section class="story-lesson" aria-label="릴스 제작 용어">
+      <h3>처음 보는 용어</h3>
+      <dl class="story-glossary">
+        <div><dt>레퍼런스 · 소스</dt><dd>레퍼런스는 방향을 참고할 원본 릴스, 소스는 편집에 실제로 쓸 영상과 장면이에요.</dd></div>
+        <div><dt>후킹</dt><dd>넘기려던 사람이 멈춰 보게 만드는 첫 말과 첫 화면이에요.</dd></div>
+        <div><dt>소구점 · 시연</dt><dd>소구점은 제품을 써 보고 싶은 이유, 시연은 그 이유를 실제 제품 동작으로 보여주는 장면이에요.</dd></div>
+        <div><dt>CTA</dt><dd>시청자가 다음에 할 행동을 알려주는 말이에요. 우리 릴스는 마지막에 ‘나도’ 댓글을 한 번 부탁해요.</dd></div>
+      </dl>
+    </section>
+    <section class="story-lesson" aria-label="후킹을 고르는 기준">
+      <h3>어떤 후킹을 쓸까</h3>
+      <p>먼저 원본의 실제 첫 발화나 화면 문구를 보고, 시청자가 자기 생활에서 알아볼 상황을 고릅니다. 중심 소구점은 제품을 써서 달라지는 결과 한 가지입니다. 그 결과가 궁금해지는 지점에 첫 문장과 첫 장면을 맞춥니다.</p>
+      <div class="story-angles">
+        <article><h4>내 이야기처럼 느껴질 때</h4><p>손님이 오면 놓을 자리가 없는 그릇처럼 구체적인 불편에서 시작합니다. 같은 불편을 알아본 시청자에게 자리 하나가 생기는 동작을 보여줍니다.</p></article>
+        <article><h4>예상과 화면이 어긋날 때</h4><p>작아 보이던 식탁이 움직이면 ‘어떻게 넓어지지?’라는 질문이 생깁니다. 첫 컷에 움직임을 예고하고 다음 컷에서 동작과 결과를 보여줍니다.</p></article>
+        <article><h4>원하는 결과가 먼저 보일 때</h4><p>정돈된 공간이나 차려진 식탁에서 시작할 수 있습니다. 시청자가 무엇이 바뀌었는지 알아볼 단서를 곧바로 줘야 다른 제품이나 요리 이야기로 읽히지 않습니다.</p></article>
+      </div>
+      <p class="story-note">2·3안에서 기록하는 심리 후킹은 시청자가 멈추는 이유를 설명하기 위한 말입니다. 화면과 대본에는 실제 상황과 제품의 단서를 담습니다.</p>
+    </section>
+    <section class="story-lesson" aria-label="확장형 식탁 게시 사례">
+      <h3>실제 게시 사례 · 확장형 식탁</h3>
+      <p>핵심 매력은 <strong>평소에는 작게, 손님이 오면 넓게 쓰는 상판</strong>입니다. 원본과 우리 세 영상에서 첫 단서와 시연이 어디에 나오는지 위키 기록으로 비교했습니다.</p>
+      <div class="story-case-grid">
+        <article><h4>원본</h4><strong>약 1초에 상판이 들림</strong><p>“남편이 식탁 너무 작은 거 샀다고 잔소리하더니”라는 말에 상판이 움직여요. 작은 식탁이 어떻게 달라지는지 바로 궁금해집니다.</p></article>
+        <article><h4>우리 1안</h4><strong>약 9.9초에 상판을 돌림</strong><p>친구에게 한 상 차리는 이야기로 시작했습니다. 초반에 음식이 앞서면서 식탁이 넓어지는 영상이라는 단서가 약했습니다.</p></article>
+        <article><h4>우리 2안</h4><strong>약 11.7초에 상판을 돌림</strong><p>작은 식탁에 모두 앉을 수 있냐는 질문은 구체적이었습니다. 이웃집 사연을 거쳐 답이 늦게 나왔습니다. 당시 게시본은 현재의 10초 규칙이 적용되기 전 사례입니다.</p></article>
+        <article><h4>우리 3안</h4><strong>약 10.1초에 상판이 들림</strong><p>접시를 들고 서 있는 인물로 자리 부족을 보여줬습니다. 시연 전에 댓글 요청이 나와 시청자가 변화부터 보기 어려웠습니다.</p></article>
+      </div>
+      <p class="story-note"><strong>다음 제작에 적용할 점</strong> 표지에서 약속한 변화를 첫 3초 안에 예고하고, 실제 시연과 생활 이득을 보여준 뒤 댓글을 요청합니다. 이 판단의 근거는 영상의 장면 비교입니다.</p>
+      <a class="btn ghost story-case-link" href="completed.html?q=DfwVFPRyxT7">확장형 식탁 완성기록 보기 →</a>
+    </section>
+  </template>
+
+  <script src="display-settings.js"></script>
+  <script src="workflow-rules.js?v=beginner-guide"></script>
+  <script src="workflow.js?v=beginner-guide"></script>
+</body>
+</html>
